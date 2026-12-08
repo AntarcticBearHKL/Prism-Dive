@@ -1,6 +1,8 @@
 package com.cream.launcher;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.text.InputType;
@@ -11,9 +13,11 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.time.LocalDate;
 import java.time.YearMonth;
@@ -26,6 +30,19 @@ public final class MiniApps {
 
     public enum App {
         TODO, CALENDAR, DIARY, LEDGER
+    }
+
+    /** A mini app feels like its own page: Back stays inside, Home exits. */
+    public static final class Page {
+        public final View view;
+        public final Runnable onHome;
+        public Runnable onBack = () -> {
+        };
+
+        Page(View view, Runnable onHome) {
+            this.view = view;
+            this.onHome = onHome;
+        }
     }
 
     public static final class ChatEntry {
@@ -46,12 +63,13 @@ public final class MiniApps {
     private MiniApps() {
     }
 
-    public static View create(Activity activity, App app, Runnable onBack) {
+    public static Page create(Activity activity, App app, Runnable onHome) {
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(activity.getColor(R.color.cream));
         root.setPadding(dp(activity, 20), 0, dp(activity, 20), 0);
 
+        Page page = new Page(root, onHome);
         LinearLayout bar = row(activity);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(0, dp(activity, 16), 0, dp(activity, 12));
@@ -59,9 +77,10 @@ public final class MiniApps {
                 "sans-serif-medium", Typeface.NORMAL), activity.getColor(R.color.muted));
         back.setLetterSpacing(0.18f);
         back.setGravity(Gravity.CENTER_VERTICAL);
+        back.setMinHeight(dp(activity, 28));
         back.setClickable(true);
         PressMotion.attach(back);
-        back.setOnClickListener(view -> onBack.run());
+        back.setOnClickListener(view -> page.onBack.run());
         bar.addView(back, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         View spacer = new View(activity);
@@ -71,6 +90,17 @@ public final class MiniApps {
         title.setLetterSpacing(0.16f);
         title.setGravity(Gravity.END);
         bar.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView home = label(activity, "HOME", 10, Typeface.create(
+                "sans-serif-medium", Typeface.NORMAL), activity.getColor(R.color.accent));
+        home.setLetterSpacing(0.16f);
+        home.setGravity(Gravity.CENTER_VERTICAL);
+        home.setMinHeight(dp(activity, 28));
+        home.setClickable(true);
+        PressMotion.attach(home);
+        home.setPadding(dp(activity, 12), 0, 0, 0);
+        home.setOnClickListener(view -> onHome.run());
+        bar.addView(home, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(bar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -93,10 +123,10 @@ public final class MiniApps {
                 buildDiary(activity, content);
                 break;
             case LEDGER:
-                buildLedger(activity, content);
+                buildLedger(activity, content, page);
                 break;
         }
-        return root;
+        return page;
     }
 
     private static String titleFor(App app) {
@@ -603,132 +633,311 @@ public final class MiniApps {
         reload[0].run();
     }
 
-    private static void buildLedger(Activity activity, LinearLayout content) {
-        MiniAppStore store = new MiniAppStore(activity);
-        boolean[] expense = {true};
+    private static void buildLedger(Activity activity, LinearLayout content, Page page) {
+        LedgerBook book = new LedgerBook(activity);
+        boolean[] reportsOpen = {false};
+        YearMonth[] reportMonth = {YearMonth.now()};
+        String[] kind = {"expense"};
+        String[] accountId = {"cash"};
+        String[] toAccountId = {"bank"};
+        String[] categoryId = {"other_expense"};
 
+        FrameLayout host = new FrameLayout(activity);
+        content.addView(host, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout ledger = new LinearLayout(activity);
+        ledger.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout reports = new LinearLayout(activity);
+        reports.setOrientation(LinearLayout.VERTICAL);
+        reports.setVisibility(View.GONE);
+        host.addView(ledger, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        host.addView(reports, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Overview: net worth, assets, liabilities, reports link.
         LinearLayout summary = new LinearLayout(activity);
         summary.setOrientation(LinearLayout.VERTICAL);
         summary.setPadding(0, dp(activity, 10), 0, dp(activity, 10));
-        TextView balanceLabel = label(activity, "BALANCE", 9,
+        TextView netLabel = label(activity, "NET WORTH", 9,
                 Typeface.create("sans-serif-medium", Typeface.NORMAL),
                 activity.getColor(R.color.muted));
-        balanceLabel.setLetterSpacing(0.18f);
-        summary.addView(balanceLabel);
-        TextView balance = label(activity, "$0.00", 32,
+        netLabel.setLetterSpacing(0.18f);
+        summary.addView(netLabel);
+        TextView netValue = label(activity, "¥0.00", 32,
                 Typeface.create("sans-serif-black", Typeface.NORMAL),
                 activity.getColor(R.color.ink));
-        summary.addView(balance);
+        summary.addView(netValue);
         LinearLayout totals = row(activity);
-        TextView income = label(activity, "IN  +0.00", 10,
+        TextView assetsValue = label(activity, "ASSETS  ¥0.00", 10,
                 Typeface.create("sans-serif-medium", Typeface.NORMAL),
                 activity.getColor(R.color.ink_soft));
-        TextView spent = label(activity, "OUT  −0.00", 10,
+        TextView debtValue = label(activity, "LIABILITIES  ¥0.00", 10,
                 Typeface.create("sans-serif-medium", Typeface.NORMAL),
                 activity.getColor(R.color.accent));
-        totals.addView(income, new LinearLayout.LayoutParams(
+        totals.addView(assetsValue, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        totals.addView(spent, new LinearLayout.LayoutParams(
+        totals.addView(debtValue, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         summary.addView(totals);
-        content.addView(summary, new LinearLayout.LayoutParams(
+        LinearLayout links = row(activity);
+        links.setGravity(Gravity.CENTER_VERTICAL);
+        View linkSpacer = new View(activity);
+        links.addView(linkSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView reportsLink = action(activity, "REPORTS →");
+        links.addView(reportsLink, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        summary.addView(links);
+        ledger.addView(summary, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        content.addView(line(activity), new LinearLayout.LayoutParams(
+        ledger.addView(line(activity), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1)));
 
-        ScrollView scroll = new ScrollView(activity);
-        scroll.setVerticalScrollBarEnabled(false);
+        ScrollView listScroll = new ScrollView(activity);
+        listScroll.setVerticalScrollBarEnabled(false);
         LinearLayout list = new LinearLayout(activity);
         list.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(list, new ScrollView.LayoutParams(
+        listScroll.addView(list, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        content.addView(scroll, new LinearLayout.LayoutParams(
+        ledger.addView(listScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        content.addView(line(activity), new LinearLayout.LayoutParams(
+        ledger.addView(line(activity), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1)));
-        LinearLayout input = row(activity);
-        input.setGravity(Gravity.CENTER_VERTICAL);
-        input.setPadding(0, dp(activity, 8), 0, dp(activity, 8));
+
+        // Add form: type, category, account, amount, note.
+        LinearLayout form = new LinearLayout(activity);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(0, dp(activity, 8), 0, dp(activity, 8));
+        LinearLayout chips = row(activity);
+        chips.setGravity(Gravity.CENTER_VERTICAL);
+        TextView typeView = chip(activity, "EXPENSE");
+        TextView categoryView = chip(activity, "类别: 其他支出");
+        TextView accountView = chip(activity, "付款: 现金");
+        TextView toView = chip(activity, "到: 银行卡");
+        chips.addView(typeView);
+        chips.addView(categoryView, chipParams(activity, 10));
+        chips.addView(accountView, chipParams(activity, 10));
+        chips.addView(toView, chipParams(activity, 10));
+        form.addView(chips);
+        LinearLayout amountRow = row(activity);
+        amountRow.setGravity(Gravity.CENTER_VERTICAL);
+        amountRow.setPadding(0, dp(activity, 8), 0, 0);
         EditText amount = edit(activity, "0.00", 18,
                 InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         amount.setSingleLine(true);
-        input.addView(amount, new LinearLayout.LayoutParams(dp(activity, 74),
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView type = label(activity, "EXPENSE", 9,
-                Typeface.create("sans-serif-medium", Typeface.NORMAL),
-                activity.getColor(R.color.accent));
-        type.setLetterSpacing(0.12f);
-        type.setGravity(Gravity.CENTER);
-        type.setClickable(true);
-        type.setPadding(dp(activity, 4), 0, dp(activity, 4), 0);
-        type.setOnClickListener(view -> {
-            expense[0] = !expense[0];
-            type.setText(expense[0] ? "EXPENSE" : "INCOME");
-            type.setTextColor(activity.getColor(expense[0]
-                    ? R.color.accent : R.color.ink_soft));
-        });
-        input.addView(type, new LinearLayout.LayoutParams(dp(activity, 74),
+        amountRow.addView(amount, new LinearLayout.LayoutParams(dp(activity, 90),
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         EditText note = edit(activity, "NOTE", 14, InputType.TYPE_CLASS_TEXT);
         note.setSingleLine(true);
-        input.addView(note, new LinearLayout.LayoutParams(
+        amountRow.addView(note, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView add = action(activity, "ADD");
-        input.addView(add, new LinearLayout.LayoutParams(
+        add.setMinHeight(dp(activity, 32));
+        amountRow.addView(add, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        content.addView(input, new LinearLayout.LayoutParams(
+        form.addView(amountRow);
+        ledger.addView(form, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         Runnable[] reload = new Runnable[1];
-        Runnable submit = () -> {
+        Runnable[] renderReports = new Runnable[1];
+
+        Runnable showLedger = () -> {
+            reportsOpen[0] = false;
+            ledger.setVisibility(View.VISIBLE);
+            reports.setVisibility(View.GONE);
+        };
+        Runnable showReports = () -> {
+            reportsOpen[0] = true;
+            ledger.setVisibility(View.GONE);
+            reports.setVisibility(View.VISIBLE);
+            renderReports[0].run();
+        };
+        page.onBack = () -> {
+            if (reportsOpen[0]) showLedger.run();
+        };
+
+        Runnable updateForm = () -> {
+            String k = kind[0];
+            typeView.setText(k.toUpperCase(Locale.ROOT));
+            if ("income".equals(k)) {
+                categoryView.setVisibility(View.VISIBLE);
+                toView.setVisibility(View.GONE);
+                categoryView.setText("类别: " + LedgerBook.accountName(categoryId[0]));
+                accountView.setText("收款: " + LedgerBook.accountName(accountId[0]));
+                amount.setHint("0.00");
+            } else if ("transfer".equals(k)) {
+                categoryView.setVisibility(View.GONE);
+                toView.setVisibility(View.VISIBLE);
+                accountView.setText("从: " + LedgerBook.accountName(accountId[0]));
+                toView.setText("到: " + LedgerBook.accountName(toAccountId[0]));
+                amount.setHint("0.00");
+            } else if ("balance".equals(k)) {
+                categoryView.setVisibility(View.GONE);
+                toView.setVisibility(View.GONE);
+                accountView.setText("账户: " + LedgerBook.accountName(accountId[0]));
+                amount.setHint("目标余额");
+            } else {
+                categoryView.setVisibility(View.VISIBLE);
+                toView.setVisibility(View.GONE);
+                categoryView.setText("类别: " + LedgerBook.accountName(categoryId[0]));
+                accountView.setText("付款: " + LedgerBook.accountName(accountId[0]));
+                amount.setHint("0.00");
+            }
+        };
+        updateForm.run();
+
+        typeView.setOnClickListener(view -> {
+            final String[] values = {"expense", "income", "transfer", "balance"};
+            final String[] labels = {"支出", "收入", "转账", "调整余额"};
+            choose(activity, "类型", labels, indexOf(values, kind[0]), (dialog, which) -> {
+                kind[0] = values[which];
+                if ("income".equals(kind[0])) {
+                    LedgerBook.Account category = LedgerBook.account(categoryId[0]);
+                    if (category == null || !category.isIncome()) categoryId[0] = "other_income";
+                } else if ("expense".equals(kind[0])) {
+                    LedgerBook.Account category = LedgerBook.account(categoryId[0]);
+                    if (category == null || !category.isExpense()) categoryId[0] = "other_expense";
+                }
+                updateForm.run();
+            });
+        });
+
+        accountView.setOnClickListener(view -> {
+            List<LedgerBook.Account> accounts = LedgerBook.moneyAccounts();
+            String[] names = new String[accounts.size()];
+            int selected = 0;
+            for (int i = 0; i < accounts.size(); i++) {
+                names[i] = accounts.get(i).name;
+                if (accounts.get(i).id.equals(accountId[0])) selected = i;
+            }
+            choose(activity, "账户", names, selected, (dialog, which) -> {
+                accountId[0] = accounts.get(which).id;
+                updateForm.run();
+            });
+        });
+
+        toView.setOnClickListener(view -> {
+            List<LedgerBook.Account> accounts = LedgerBook.moneyAccounts();
+            String[] names = new String[accounts.size()];
+            int selected = 0;
+            for (int i = 0; i < accounts.size(); i++) {
+                names[i] = accounts.get(i).name;
+                if (accounts.get(i).id.equals(toAccountId[0])) selected = i;
+            }
+            choose(activity, "目标账户", names, selected, (dialog, which) -> {
+                toAccountId[0] = accounts.get(which).id;
+                updateForm.run();
+            });
+        });
+
+        categoryView.setOnClickListener(view -> {
+            boolean income = "income".equals(kind[0]);
+            List<LedgerBook.Account> categories = LedgerBook.accountsOf(
+                    income ? LedgerBook.INCOME : LedgerBook.EXPENSE);
+            String[] names = new String[categories.size()];
+            int selected = 0;
+            for (int i = 0; i < categories.size(); i++) {
+                names[i] = categories.get(i).name;
+                if (categories.get(i).id.equals(categoryId[0])) selected = i;
+            }
+            choose(activity, "类别", names, selected, (dialog, which) -> {
+                categoryId[0] = categories.get(which).id;
+                updateForm.run();
+            });
+        });
+
+        reportsLink.setOnClickListener(view -> showReports.run());
+
+        add.setOnClickListener(view -> {
             double value;
             try {
                 value = Double.parseDouble(amount.getText().toString().trim());
             } catch (NumberFormatException error) {
+                toast(activity, "金额格式不对");
                 return;
             }
-            if (value <= 0) return;
             String text = note.getText().toString().trim();
-            store.addLedger(MiniAppStore.today(), expense[0] ? "expense" : "income",
-                    text, value);
+            LedgerBook.Txn txn;
+            if ("income".equals(kind[0])) {
+                if (value <= 0) {
+                    toast(activity, "金额必须大于 0");
+                    return;
+                }
+                txn = book.addIncome(LedgerBook.today(), value, text,
+                        accountId[0], categoryId[0]);
+            } else if ("transfer".equals(kind[0])) {
+                if (value <= 0) {
+                    toast(activity, "金额必须大于 0");
+                    return;
+                }
+                txn = book.addTransfer(LedgerBook.today(), value, text,
+                        accountId[0], toAccountId[0]);
+            } else if ("balance".equals(kind[0])) {
+                txn = book.setBalance(LedgerBook.today(), value, text, accountId[0]);
+            } else {
+                if (value <= 0) {
+                    toast(activity, "金额必须大于 0");
+                    return;
+                }
+                txn = book.addExpense(LedgerBook.today(), value, text,
+                        accountId[0], categoryId[0]);
+            }
+            if (txn == null) {
+                toast(activity, "无法记账，检查金额、账户，或余额已经相同");
+                return;
+            }
             amount.setText("");
             note.setText("");
             reload[0].run();
-        };
-        add.setOnClickListener(view -> submit.run());
+        });
 
         reload[0] = () -> {
-            balance.setText("$" + MiniAppStore.money(store.balance()));
-            income.setText("IN  +" + MiniAppStore.money(store.incomeTotal()));
-            spent.setText("OUT  −" + MiniAppStore.money(store.expenseTotal()));
+            netValue.setText(LedgerBook.currency(book.netWorth()));
+            assetsValue.setText("ASSETS  " + LedgerBook.currency(book.totalAssets()));
+            debtValue.setText("LIABILITIES  " + LedgerBook.currency(book.totalLiabilities()));
             list.removeAllViews();
-            List<MiniAppStore.LedgerEntry> entries = store.ledger();
-            if (entries.isEmpty()) {
+            List<LedgerBook.Txn> txns = book.transactions();
+            if (txns.isEmpty()) {
                 addEmpty(activity, list, "NO RECORDS");
                 return;
             }
-            for (MiniAppStore.LedgerEntry entry : entries) {
+            int count = Math.min(120, txns.size());
+            for (int i = 0; i < count; i++) {
+                LedgerBook.Txn txn = txns.get(i);
                 LinearLayout item = row(activity);
                 item.setGravity(Gravity.CENTER_VERTICAL);
                 item.setPadding(0, dp(activity, 8), 0, dp(activity, 8));
-                TextView date = label(activity, prettyDate(entry.date), 9,
+                TextView date = label(activity, prettyDate(txn.date), 9,
                         Typeface.create("sans-serif-medium", Typeface.NORMAL),
                         activity.getColor(R.color.muted));
                 item.addView(date, new LinearLayout.LayoutParams(dp(activity, 88),
                         ViewGroup.LayoutParams.WRAP_CONTENT));
-                TextView text = label(activity, entry.note, 14,
+                LinearLayout body = new LinearLayout(activity);
+                body.setOrientation(LinearLayout.VERTICAL);
+                TextView title = label(activity,
+                        txn.note.isEmpty() ? ledgerTitle(txn) : txn.note, 14,
                         Typeface.create("sans-serif-light", Typeface.NORMAL),
                         activity.getColor(R.color.ink));
-                text.setMaxLines(2);
-                text.setEllipsize(TextUtils.TruncateAt.END);
-                item.addView(text, new LinearLayout.LayoutParams(
+                title.setMaxLines(1);
+                title.setEllipsize(TextUtils.TruncateAt.END);
+                body.addView(title);
+                TextView meta = label(activity, ledgerMeta(txn), 9,
+                        Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                        activity.getColor(R.color.muted));
+                meta.setLetterSpacing(0.04f);
+                meta.setPadding(0, dp(activity, 2), 0, 0);
+                body.addView(meta);
+                item.addView(body, new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                boolean isIncome = "income".equals(entry.type);
-                TextView value = label(activity,
-                        (isIncome ? "+" : "−") + MiniAppStore.money(entry.amount),
+                boolean outflow = "expense".equals(txn.kind);
+                boolean inflow = "income".equals(txn.kind);
+                String sign = outflow ? "−" : inflow ? "+" : "→";
+                if ("balance".equals(txn.kind)) sign = "≈";
+                TextView value = label(activity, sign + LedgerBook.currency(txn.amount),
                         14, Typeface.create("sans-serif-medium", Typeface.NORMAL),
-                        activity.getColor(isIncome ? R.color.ink_soft : R.color.accent));
+                        activity.getColor(outflow ? R.color.accent : R.color.ink_soft));
                 item.addView(value, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 TextView delete = label(activity, "×", 17,
@@ -738,7 +947,7 @@ public final class MiniApps {
                 delete.setPadding(dp(activity, 6), 0, 0, 0);
                 delete.setClickable(true);
                 delete.setOnClickListener(view -> {
-                    store.removeLedger(entry.id);
+                    book.remove(txn.id);
                     reload[0].run();
                 });
                 item.addView(delete, new LinearLayout.LayoutParams(dp(activity, 22),
@@ -750,6 +959,195 @@ public final class MiniApps {
             }
         };
         reload[0].run();
+
+        renderReports[0] = () -> {
+            reports.removeAllViews();
+            LinearLayout top = row(activity);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            top.setPadding(0, dp(activity, 10), 0, dp(activity, 10));
+            TextView prev = action(activity, "‹");
+            TextView next = action(activity, "›");
+            TextView monthView = label(activity, LedgerBook.monthLabel(reportMonth[0]),
+                    11, Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                    activity.getColor(R.color.ink));
+            monthView.setLetterSpacing(0.12f);
+            top.addView(prev);
+            top.addView(monthView, chipParams(activity, 12));
+            top.addView(next);
+            View spacer = new View(activity);
+            top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+            TextView title = label(activity, "REPORTS", 9,
+                    Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                    activity.getColor(R.color.muted));
+            title.setLetterSpacing(0.18f);
+            top.addView(title);
+            reports.addView(top, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            reports.addView(line(activity), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1)));
+
+            ScrollView reportScroll = new ScrollView(activity);
+            reportScroll.setVerticalScrollBarEnabled(false);
+            LinearLayout reportBody = new LinearLayout(activity);
+            reportBody.setOrientation(LinearLayout.VERTICAL);
+            reportScroll.addView(reportBody, new ScrollView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            reports.addView(reportScroll, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+            LedgerBook.Report report = book.report(reportMonth[0]);
+            reportSection(activity, reportBody, "BALANCE SHEET");
+            reportGroup(activity, reportBody, "ASSETS", report.assets,
+                    "TOTAL ASSETS", report.assetTotal);
+            reportGroup(activity, reportBody, "LIABILITIES", report.liabilities,
+                    "TOTAL LIABILITIES", report.liabilityTotal);
+            reportLine(activity, reportBody, "NET WORTH",
+                    LedgerBook.currency(report.netWorth), true);
+
+            reportSection(activity, reportBody, "INCOME STATEMENT");
+            reportGroup(activity, reportBody, "INCOME", report.incomeRows,
+                    "TOTAL INCOME", report.incomeTotal);
+            reportGroup(activity, reportBody, "EXPENSES", report.expenseRows,
+                    "TOTAL EXPENSES", report.expenseTotal);
+            reportLine(activity, reportBody, "PROFIT",
+                    LedgerBook.currency(report.profit), true);
+
+            reportSection(activity, reportBody, "CASH FLOW");
+            reportLine(activity, reportBody, "OPERATING IN",
+                    "+" + LedgerBook.currency(report.operatingIn), false);
+            reportLine(activity, reportBody, "OPERATING OUT",
+                    "−" + LedgerBook.currency(report.operatingOut), false);
+            reportLine(activity, reportBody, "FINANCING IN",
+                    "+" + LedgerBook.currency(report.financingIn), false);
+            reportLine(activity, reportBody, "FINANCING OUT",
+                    "−" + LedgerBook.currency(report.financingOut), false);
+            reportLine(activity, reportBody, "NET CASH",
+                    LedgerBook.currency(report.cashNet), true);
+
+            prev.setOnClickListener(view -> {
+                reportMonth[0] = reportMonth[0].minusMonths(1);
+                renderReports[0].run();
+            });
+            next.setOnClickListener(view -> {
+                reportMonth[0] = reportMonth[0].plusMonths(1);
+                renderReports[0].run();
+            });
+        };
+    }
+
+    private static TextView chip(Activity activity, String text) {
+        TextView view = label(activity, text, 9,
+                Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                activity.getColor(R.color.ink_soft));
+        view.setLetterSpacing(0.06f);
+        view.setMinHeight(dp(activity, 24));
+        view.setGravity(Gravity.CENTER_VERTICAL);
+        view.setClickable(true);
+        PressMotion.attach(view);
+        return view;
+    }
+
+    private static LinearLayout.LayoutParams chipParams(Activity activity, int margin) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.leftMargin = dp(activity, margin);
+        return params;
+    }
+
+    private static void choose(Activity activity, String title, String[] labels,
+                               int selected, DialogInterface.OnClickListener listener) {
+        new AlertDialog.Builder(activity)
+                .setTitle(title)
+                .setSingleChoiceItems(labels, selected, (dialog, which) -> {
+                    listener.onClick(dialog, which);
+                    dialog.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private static int indexOf(String[] values, String value) {
+        for (int i = 0; i < values.length; i++) {
+            if (values[i].equals(value)) return i;
+        }
+        return 0;
+    }
+
+    private static void toast(Activity activity, String text) {
+        Toast.makeText(activity, text, Toast.LENGTH_SHORT).show();
+    }
+
+    private static String ledgerTitle(LedgerBook.Txn txn) {
+        if ("income".equals(txn.kind) || "expense".equals(txn.kind)) {
+            return LedgerBook.accountName(txn.categoryId);
+        }
+        if ("transfer".equals(txn.kind)) return "转账";
+        if ("balance".equals(txn.kind)) return "余额调整";
+        return "记录";
+    }
+
+    private static String ledgerMeta(LedgerBook.Txn txn) {
+        if ("income".equals(txn.kind) || "expense".equals(txn.kind)) {
+            return LedgerBook.accountName(txn.categoryId) + " · "
+                    + LedgerBook.accountName(txn.accountId);
+        }
+        if ("transfer".equals(txn.kind)) {
+            return LedgerBook.accountName(txn.accountId) + " → "
+                    + LedgerBook.accountName(txn.toAccountId);
+        }
+        if ("balance".equals(txn.kind)) {
+            return "调整余额 · " + LedgerBook.accountName(txn.accountId);
+        }
+        return "";
+    }
+
+    private static void reportSection(Activity activity, LinearLayout parent, String title) {
+        TextView view = label(activity, title, 9,
+                Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                activity.getColor(R.color.accent));
+        view.setLetterSpacing(0.18f);
+        view.setPadding(0, dp(activity, 18), 0, dp(activity, 4));
+        parent.addView(view);
+    }
+
+    private static void reportGroup(Activity activity, LinearLayout parent, String title,
+                                    List<LedgerBook.BalanceRow> rows,
+                                    String totalLabel, double total) {
+        TextView heading = label(activity, title, 10,
+                Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                activity.getColor(R.color.ink_soft));
+        heading.setLetterSpacing(0.08f);
+        heading.setPadding(0, dp(activity, 8), 0, dp(activity, 2));
+        parent.addView(heading);
+        if (rows.isEmpty()) {
+            reportLine(activity, parent, "—", "¥0.00", false);
+        } else {
+            for (LedgerBook.BalanceRow row : rows) {
+                reportLine(activity, parent, row.name,
+                        LedgerBook.currency(row.amount), false);
+            }
+        }
+        reportLine(activity, parent, totalLabel, LedgerBook.currency(total), true);
+    }
+
+    private static void reportLine(Activity activity, LinearLayout parent, String name,
+                                   String amount, boolean total) {
+        LinearLayout line = row(activity);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setPadding(0, dp(activity, 5), 0, dp(activity, 5));
+        TextView label = label(activity, name, total ? 11 : 10,
+                Typeface.create(total ? "sans-serif-medium" : "sans-serif-light",
+                        Typeface.NORMAL),
+                activity.getColor(total ? R.color.ink : R.color.ink_soft));
+        line.addView(label, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView value = label(activity, amount, total ? 12 : 11,
+                Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                activity.getColor(total ? R.color.ink : R.color.ink_soft));
+        line.addView(value);
+        parent.addView(line);
+        parent.addView(line(activity), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1)));
     }
 
     private static String prettyDate(String iso) {

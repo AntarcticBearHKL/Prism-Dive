@@ -376,14 +376,19 @@ public final class AgentToolbox {
                             .put("date", p("string", "YYYY-MM-DD；默认今天"))
                             .put("title", p("string", "标题"))
                             .put("body", p("string", "正文"))));
-            tools.put(tool("ledger", "本地记账：查看、添加、删除或汇总收支。",
+            tools.put(tool("ledger", "本地复式账本：记账、查账、汇总资产/负债/收入/支出和三张表。"
+                            + "底层复式，回答时只用普通人能懂的资产、负债、收入、支出、净资产。",
                     new String[]{"action"}, new JSONObject()
-                            .put("action", e("操作", "list", "add", "remove", "summary"))
+                            .put("action", e("操作", "list", "add", "remove", "summary", "report"))
                             .put("id", p("string", "记录 id（remove 用）"))
                             .put("date", p("string", "YYYY-MM-DD；默认今天"))
-                            .put("amount", p("number", "金额，必须大于 0"))
-                            .put("type", e("类型", "expense", "income"))
-                            .put("note", p("string", "备注"))));
+                            .put("amount", p("number", "金额；balance 时表示目标余额"))
+                            .put("type", e("类型", "expense", "income", "transfer", "balance"))
+                            .put("account", p("string", "账户：现金/银行卡/微信/支付宝/信用卡/花呗/借款"))
+                            .put("to_account", p("string", "转账目标账户"))
+                            .put("category", p("string", "收支类别：餐饮/交通/购物/居住/娱乐/医疗/其他支出，或工资/奖金/其他收入"))
+                            .put("note", p("string", "备注"))
+                            .put("month", p("string", "YYYY-MM；summary 用，默认本月"))));
             tools.put(tool("list_notifications", "列出当前通知，含可回复通知。",
                     new String[]{}, new JSONObject()
                             .put("filter", e("过滤", "all", "repliable"))));

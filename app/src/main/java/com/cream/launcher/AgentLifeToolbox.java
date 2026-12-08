@@ -31,7 +31,7 @@ public final class AgentLifeToolbox {
             case "diary":
                 return diary(store, args);
             case "ledger":
-                return ledger(store, args);
+                return ledger(activity, args);
             default:
                 return AgentToolbox.err("未知本地工具: " + name);
         }
@@ -140,50 +140,155 @@ public final class AgentLifeToolbox {
         }
     }
 
-    private static AgentToolbox.Result ledger(MiniAppStore store, JSONObject args) {
+    private static AgentToolbox.Result ledger(Activity activity, JSONObject args) {
+        LedgerBook book = new LedgerBook(activity);
         String action = AgentToolbox.str(args, "action", "list");
-        switch (action) {
-            case "add": {
-                double amount;
-                try {
-                    amount = Double.parseDouble(AgentToolbox.str(args, "amount", "0"));
-                } catch (NumberFormatException error) {
-                    return AgentToolbox.err("金额格式不对");
-                }
+        if ("add".equals(action)) {
+            String kind = AgentToolbox.str(args, "type",
+                    AgentToolbox.str(args, "kind", "expense")).toLowerCase(java.util.Locale.ROOT);
+            double amount;
+            try {
+                amount = Double.parseDouble(AgentToolbox.str(args, "amount", "0"));
+            } catch (NumberFormatException error) {
+                return AgentToolbox.err("金额格式不对");
+            }
+            String date = date(args, true);
+            if (date == null) return AgentToolbox.err("日期格式应为 YYYY-MM-DD");
+            String note = AgentToolbox.str(args, "note", "");
+            String account = AgentToolbox.str(args, "account", "");
+            String toAccount = AgentToolbox.str(args, "to_account", "");
+            String category = AgentToolbox.str(args, "category", "");
+            LedgerBook.Txn txn;
+            if ("income".equals(kind)) {
                 if (amount <= 0) return AgentToolbox.err("金额必须大于 0");
-                String date = date(args, true);
-                if (date == null) return AgentToolbox.err("日期格式应为 YYYY-MM-DD");
-                MiniAppStore.LedgerEntry entry = store.addLedger(date,
-                        AgentToolbox.str(args, "type", "expense"),
-                        AgentToolbox.str(args, "note", ""), amount);
-                if (entry == null) return AgentToolbox.err("无法保存记账");
-                return AgentToolbox.ok((entry.type.equals("income") ? "已记收入 " : "已记支出 ")
-                                + MiniAppStore.money(entry.amount),
-                        AgentToolbox.safeJson("item", json(entry)));
+                txn = book.addIncome(date, amount, note, account, category);
+            } else if ("transfer".equals(kind) || "move".equals(kind)) {
+                if (amount <= 0) return AgentToolbox.err("金额必须大于 0");
+                txn = book.addTransfer(date, amount, note, account, toAccount);
+            } else if ("balance".equals(kind) || "opening".equals(kind)) {
+                txn = book.setBalance(date, amount, note, account);
+            } else {
+                if (amount <= 0) return AgentToolbox.err("金额必须大于 0");
+                txn = book.addExpense(date, amount, note, account, category);
             }
-            case "remove": {
-                String id = AgentToolbox.str(args, "id", "");
-                if (!store.removeLedger(id)) return AgentToolbox.err("没有找到该记录");
-                return AgentToolbox.ok("已删除记录", AgentToolbox.safeJson("removed", true));
+            if (txn == null) {
+                return AgentToolbox.err("记账失败：检查金额、账户，或余额已经相同");
             }
-            case "summary": {
-                return AgentToolbox.ok("当前余额 " + MiniAppStore.money(store.balance()),
-                        AgentToolbox.safeJson("balance", store.balance(),
-                                "income", store.incomeTotal(),
-                                "expense", store.expenseTotal()));
+            return AgentToolbox.ok(transactionMessage(txn),
+                    AgentToolbox.safeJson("item", transactionJson(txn)));
+        }
+        if ("remove".equals(action)) {
+            String id = AgentToolbox.str(args, "id", "");
+            if (!book.remove(id)) return AgentToolbox.err("没有找到该记录");
+            return AgentToolbox.ok("已删除记录", AgentToolbox.safeJson("removed", true));
+        }
+        if ("summary".equals(action) || "report".equals(action)) {
+            java.time.YearMonth month = LedgerBook.parseMonth(
+                    AgentToolbox.str(args, "month", ""));
+            LedgerBook.Report report = book.report(month);
+            return AgentToolbox.ok(
+                    "净资产 " + LedgerBook.currency(report.netWorth)
+                            + "；本月收入 " + LedgerBook.currency(report.incomeTotal)
+                            + "，支出 " + LedgerBook.currency(report.expenseTotal)
+                            + "，结余 " + LedgerBook.currency(report.profit),
+                    AgentToolbox.safeJson("report", reportJson(report)));
+        }
+        List<LedgerBook.Txn> txns = book.transactions();
+        JSONArray items = new JSONArray();
+        int count = Math.min(200, txns.size());
+        for (int i = 0; i < count; i++) items.put(transactionJson(txns.get(i)));
+        return AgentToolbox.ok("当前有 " + txns.size() + " 笔记录",
+                AgentToolbox.safeJson("count", txns.size(), "items", items));
+    }
+
+    private static JSONObject transactionJson(LedgerBook.Txn txn) {
+        try {
+            JSONObject out = new JSONObject()
+                    .put("id", txn.id)
+                    .put("date", txn.date)
+                    .put("type", txn.kind)
+                    .put("type_label", LedgerBook.kindLabel(txn.kind))
+                    .put("amount", txn.amount)
+                    .put("note", txn.note)
+                    .put("account", txn.accountId)
+                    .put("account_name", LedgerBook.accountName(txn.accountId));
+            if (txn.toAccountId != null && !txn.toAccountId.isEmpty()) {
+                out.put("to_account", txn.toAccountId)
+                        .put("to_account_name", LedgerBook.accountName(txn.toAccountId));
             }
-            default: {
-                List<MiniAppStore.LedgerEntry> entries = store.ledger();
-                JSONArray items = new JSONArray();
-                for (MiniAppStore.LedgerEntry entry : entries) items.put(json(entry));
-                return AgentToolbox.ok("共 " + entries.size() + " 笔记录，余额 "
-                                + MiniAppStore.money(store.balance()),
-                        AgentToolbox.safeJson("count", entries.size(),
-                                "balance", store.balance(),
-                                "income", store.incomeTotal(),
-                                "expense", store.expenseTotal(),
-                                "items", items));
+            if (txn.categoryId != null && !txn.categoryId.isEmpty()) {
+                out.put("category", txn.categoryId)
+                        .put("category_name", LedgerBook.accountName(txn.categoryId));
             }
+            return out;
+        } catch (Exception error) {
+            return new JSONObject();
+        }
+    }
+
+    private static String transactionMessage(LedgerBook.Txn txn) {
+        String amount = LedgerBook.currency(txn.amount);
+        if ("income".equals(txn.kind)) {
+            return "已记收入 " + amount + " · "
+                    + LedgerBook.accountName(txn.categoryId) + " · "
+                    + LedgerBook.accountName(txn.accountId);
+        }
+        if ("expense".equals(txn.kind)) {
+            return "已记支出 " + amount + " · "
+                    + LedgerBook.accountName(txn.categoryId) + " · "
+                    + LedgerBook.accountName(txn.accountId);
+        }
+        if ("transfer".equals(txn.kind)) {
+            return "已转账 " + amount + " · "
+                    + LedgerBook.accountName(txn.accountId) + " → "
+                    + LedgerBook.accountName(txn.toAccountId);
+        }
+        if ("balance".equals(txn.kind)) {
+            return "已调整 " + LedgerBook.accountName(txn.accountId)
+                    + " 的余额 " + amount;
+        }
+        return "已记账 " + amount;
+    }
+
+    private static JSONObject reportJson(LedgerBook.Report report) {
+        try {
+            JSONArray assets = new JSONArray();
+            for (LedgerBook.BalanceRow row : report.assets) {
+                assets.put(new JSONObject().put("name", row.name).put("amount", row.amount));
+            }
+            JSONArray liabilities = new JSONArray();
+            for (LedgerBook.BalanceRow row : report.liabilities) {
+                liabilities.put(new JSONObject().put("name", row.name).put("amount", row.amount));
+            }
+            JSONArray income = new JSONArray();
+            for (LedgerBook.BalanceRow row : report.incomeRows) {
+                income.put(new JSONObject().put("name", row.name).put("amount", row.amount));
+            }
+            JSONArray expense = new JSONArray();
+            for (LedgerBook.BalanceRow row : report.expenseRows) {
+                expense.put(new JSONObject().put("name", row.name).put("amount", row.amount));
+            }
+            return new JSONObject()
+                    .put("period", report.month.toString())
+                    .put("currency", "CNY")
+                    .put("assets", assets)
+                    .put("asset_total", report.assetTotal)
+                    .put("liabilities", liabilities)
+                    .put("liability_total", report.liabilityTotal)
+                    .put("net_worth", report.netWorth)
+                    .put("income", income)
+                    .put("income_total", report.incomeTotal)
+                    .put("expense", expense)
+                    .put("expense_total", report.expenseTotal)
+                    .put("profit", report.profit)
+                    .put("cash_flow", new JSONObject()
+                            .put("operating_in", report.operatingIn)
+                            .put("operating_out", report.operatingOut)
+                            .put("financing_in", report.financingIn)
+                            .put("financing_out", report.financingOut)
+                            .put("net", report.cashNet));
+        } catch (Exception error) {
+            return new JSONObject();
         }
     }
 
@@ -230,13 +335,4 @@ public final class AgentLifeToolbox {
         }
     }
 
-    private static JSONObject json(MiniAppStore.LedgerEntry entry) {
-        try {
-            return new JSONObject().put("id", entry.id).put("date", entry.date)
-                    .put("type", entry.type).put("note", entry.note)
-                    .put("amount", entry.amount);
-        } catch (Exception error) {
-            return new JSONObject();
-        }
-    }
 }

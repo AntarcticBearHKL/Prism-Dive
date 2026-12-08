@@ -216,8 +216,8 @@ public final class AgentToolCatalog {
                         "Local diary: list, add or remove entries.",
                         "action, id, date, title, body"),
                 tool("ledger", "Money",
-                        "Local ledger: list, add, remove or summarize income and expenses.",
-                        "action, id, date, amount, type, note")
+                        "Double-entry local ledger; plain-language assets, liabilities, income, expenses and reports.",
+                        "action, id, date, amount, type, account, to_account, category, note, month")
         )));
 
         groups.add(new Group("SURFACE", Arrays.asList(

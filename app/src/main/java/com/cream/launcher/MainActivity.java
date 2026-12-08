@@ -181,6 +181,8 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private float pendingSeekRawY;
     private FrameLayout miniAppHost;
     private boolean miniAppOpen;
+    @Nullable
+    private Runnable miniAppBack;
     private FrameLayout homeLayer;
     private View homeContent;
     private View homePosterTitle;
@@ -2856,7 +2858,8 @@ public class MainActivity extends Activity implements LifecycleOwner {
     }
 
     private void openMiniApp(MiniApps.App app) {
-        showInternalPage(MiniApps.create(this, app, this::closeMiniApp));
+        MiniApps.Page page = MiniApps.create(this, app, this::closeMiniApp);
+        showInternalPage(page.view, page.onBack);
     }
 
     private void openChatHistory() {
@@ -2865,12 +2868,14 @@ public class MainActivity extends Activity implements LifecycleOwner {
             AgentTask task = tasks.get(i);
             entries.add(new MiniApps.ChatEntry(task.title, () -> openTaskFromHistory(task)));
         }
-        showInternalPage(MiniApps.createChatHistory(this, entries, this::closeMiniApp));
+        showInternalPage(MiniApps.createChatHistory(this, entries, this::closeMiniApp),
+                this::closeMiniApp);
     }
 
     private void openTaskFromHistory(AgentTask task) {
         if (task == null || task.controller == null) return;
         miniAppOpen = false;
+        miniAppBack = null;
         if (miniAppHost != null) {
             miniAppHost.removeAllViews();
             miniAppHost.setVisibility(View.GONE);
@@ -2879,6 +2884,10 @@ public class MainActivity extends Activity implements LifecycleOwner {
     }
 
     private void showInternalPage(View page) {
+        showInternalPage(page, this::closeMiniApp);
+    }
+
+    private void showInternalPage(View page, Runnable onBack) {
         if (page == null) return;
         if (root != null && root.getProgress() > 0.01f) {
             root.closeImmediately();
@@ -2895,6 +2904,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         miniAppHost.setVisibility(View.VISIBLE);
         homeContent.setVisibility(View.GONE);
         miniAppOpen = true;
+        miniAppBack = onBack;
         registerTaskBackCallback();
         updateSystemGestureExclusion();
     }
@@ -2902,6 +2912,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private void closeMiniApp() {
         if (!miniAppOpen) return;
         miniAppOpen = false;
+        miniAppBack = null;
         hideImeImmediately();
         if (miniAppHost != null) {
             miniAppHost.removeAllViews();
@@ -5210,6 +5221,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
+        if (miniAppOpen) closeMiniApp();
         if (root != null && root.getProgress() > 0.01f) {
             // Leaving the launcher while the index is up: drop it now so the
             // system transition never carries a half-sheet with it.
@@ -5222,6 +5234,10 @@ public class MainActivity extends Activity implements LifecycleOwner {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (miniAppOpen && isHomeIntent(intent)) {
+            closeMiniApp();
+            return;
+        }
         if (wishDragging) {
             endWishDrag(false);
             return;
@@ -5254,6 +5270,15 @@ public class MainActivity extends Activity implements LifecycleOwner {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (root != null) ViewCompat.requestApplyInsets(root);
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_HOME && miniAppOpen) {
+            closeMiniApp();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
     }
 
     @Override
@@ -5300,7 +5325,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
             return;
         }
         if (miniAppOpen) {
-            closeMiniApp();
+            if (miniAppBack != null) miniAppBack.run();
             return;
         }
         if (searchMode) {
