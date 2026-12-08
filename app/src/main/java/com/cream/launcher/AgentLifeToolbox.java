@@ -78,13 +78,27 @@ public final class AgentLifeToolbox {
                 if (title.isEmpty()) return AgentToolbox.err("事件标题不能为空");
                 String date = date(args, true);
                 if (date == null) return AgentToolbox.err("日期格式应为 YYYY-MM-DD");
+                String repeat = AgentToolbox.str(args, "repeat",
+                        AgentToolbox.str(args, "recurrence", "none"));
+                String until = AgentToolbox.str(args, "until", "").trim();
+                if (!until.isEmpty()) {
+                    try {
+                        java.time.LocalDate end = java.time.LocalDate.parse(until);
+                        java.time.LocalDate start = java.time.LocalDate.parse(date);
+                        if (end.isBefore(start)) return AgentToolbox.err("结束日期不能早于开始日期");
+                    } catch (Exception error) {
+                        return AgentToolbox.err("until 格式应为 YYYY-MM-DD");
+                    }
+                }
                 MiniAppStore.CalendarEvent event = store.addCalendarEvent(date,
                         AgentToolbox.str(args, "time", ""),
-                        title, AgentToolbox.str(args, "note", ""));
+                        title, AgentToolbox.str(args, "note", ""), repeat, until);
                 if (event == null) return AgentToolbox.err("无法保存事件");
+                String repeatText = ChinaHolidays.recurrenceLabel(event.recurrence);
                 return AgentToolbox.ok("已添加 " + event.date
                                 + (event.time.isEmpty() ? "" : " " + event.time)
-                                + "：" + event.title,
+                                + "：" + event.title
+                                + (repeatText.isEmpty() ? "" : "（" + repeatText + "）"),
                         AgentToolbox.safeJson("item", json(event)));
             }
             case "remove": {
@@ -98,12 +112,35 @@ public final class AgentLifeToolbox {
                 String to = AgentToolbox.str(args, "to", "").trim();
                 JSONArray items = new JSONArray();
                 int count = 0;
-                for (MiniAppStore.CalendarEvent event : store.calendarEvents()) {
-                    if (date != null && !date.equals(event.date)) continue;
-                    if (!from.isEmpty() && event.date.compareTo(from) < 0) continue;
-                    if (!to.isEmpty() && event.date.compareTo(to) > 0) continue;
-                    items.put(json(event));
-                    count++;
+                if (date != null) {
+                    for (MiniAppStore.CalendarEvent event : store.eventsOn(date)) {
+                        JSONObject item = json(event);
+                        try {
+                            item.put("occurrence_date", date);
+                        } catch (Exception ignored) {
+                        }
+                        items.put(item);
+                        count++;
+                    }
+                } else if (!from.isEmpty() || !to.isEmpty()) {
+                    String start = from.isEmpty() ? date(args, true) : from;
+                    String end = to.isEmpty() ? start : to;
+                    if (start == null) start = MiniAppStore.today();
+                    for (MiniAppStore.CalendarOccurrence occurrence
+                            : store.calendarOccurrences(start, end)) {
+                        JSONObject item = json(occurrence.event);
+                        try {
+                            item.put("occurrence_date", occurrence.date);
+                        } catch (Exception ignored) {
+                        }
+                        items.put(item);
+                        count++;
+                    }
+                } else {
+                    for (MiniAppStore.CalendarEvent event : store.calendarEvents()) {
+                        items.put(json(event));
+                        count++;
+                    }
                 }
                 return AgentToolbox.ok("找到 " + count + " 个本地日程",
                         AgentToolbox.safeJson("count", count, "items", items));
@@ -316,7 +353,8 @@ public final class AgentLifeToolbox {
         try {
             return new JSONObject().put("id", event.id).put("date", event.date)
                     .put("time", event.time).put("title", event.title)
-                    .put("note", event.note);
+                    .put("note", event.note).put("repeat", event.recurrence)
+                    .put("until", event.until);
         } catch (Exception error) {
             return new JSONObject();
         }

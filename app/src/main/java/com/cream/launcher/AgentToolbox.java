@@ -361,14 +361,19 @@ public final class AgentToolbox {
                             .put("action", e("操作", "list", "add", "toggle", "remove"))
                             .put("id", p("string", "待办 id（toggle/remove 用）"))
                             .put("text", p("string", "待办内容（add 用）"))));
-            tools.put(tool("local_calendar", "本地日历：查看、添加或删除日程。",
+            tools.put(tool("local_calendar", "本地日历：查看、添加或删除日程；支持重复事件（repeat/until）。"
+                            + "中国法定假期由本地缓存自动显示，不需要手工添加。",
                     new String[]{"action"}, new JSONObject()
                             .put("action", e("操作", "list", "add", "remove"))
                             .put("id", p("string", "事件 id（remove 用）"))
                             .put("date", p("string", "YYYY-MM-DD；默认今天"))
                             .put("time", p("string", "HH:MM"))
                             .put("title", p("string", "标题"))
-                            .put("note", p("string", "备注"))));
+                            .put("note", p("string", "备注"))
+                            .put("repeat", e("重复", "none", "daily", "weekly", "monthly", "yearly"))
+                            .put("until", p("string", "重复结束日期 YYYY-MM-DD，可选"))
+                            .put("from", p("string", "查询起始日期 YYYY-MM-DD"))
+                            .put("to", p("string", "查询结束日期 YYYY-MM-DD"))));
             tools.put(tool("diary", "本地日记：查看、添加或删除。",
                     new String[]{"action"}, new JSONObject()
                             .put("action", e("操作", "list", "add", "remove"))

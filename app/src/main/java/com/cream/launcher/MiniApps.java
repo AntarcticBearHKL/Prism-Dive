@@ -6,7 +6,10 @@ import android.content.DialogInterface;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.text.InputType;
+import android.text.SpannableStringBuilder;
 import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -26,6 +29,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /** The four small flat pages: to-do, calendar, diary and money. */
 public final class MiniApps {
@@ -455,6 +459,7 @@ public final class MiniApps {
         MiniAppStore store = new MiniAppStore(activity);
         YearMonth[] month = {YearMonth.now()};
         LocalDate[] selected = {LocalDate.now()};
+        String[] recurrence = {"none"};
         Runnable[] rebuild = new Runnable[1];
         Runnable[] reload = new Runnable[1];
 
@@ -515,6 +520,18 @@ public final class MiniApps {
         content.addView(grid, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        TextView holidaysView = label(activity, "", 9,
+                Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                activity.getColor(R.color.ink_soft));
+        holidaysView.setLetterSpacing(0.04f);
+        holidaysView.setLineSpacing(0f, 1.35f);
+        holidaysView.setMaxLines(3);
+        holidaysView.setEllipsize(TextUtils.TruncateAt.END);
+        holidaysView.setPadding(0, dp(activity, 3), 0, dp(activity, 1));
+        holidaysView.setVisibility(View.GONE);
+        content.addView(holidaysView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         TextView eventsLabel = label(activity, "EVENTS", 9,
                 Typeface.create("sans-serif-medium", Typeface.NORMAL),
                 activity.getColor(R.color.muted));
@@ -534,6 +551,38 @@ public final class MiniApps {
 
         content.addView(line(activity), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1)));
+
+        LinearLayout repeatRow = row(activity);
+        repeatRow.setGravity(Gravity.CENTER_VERTICAL);
+        repeatRow.setPadding(0, dp(activity, 6), 0, dp(activity, 2));
+        TextView repeatView = chip(activity, "重复: 不重复");
+        repeatRow.addView(repeatView);
+        EditText until = edit(activity, "结束日期(可选)", 10, InputType.TYPE_CLASS_TEXT);
+        until.setSingleLine(true);
+        until.setVisibility(View.GONE);
+        LinearLayout.LayoutParams untilParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        untilParams.leftMargin = dp(activity, 12);
+        repeatRow.addView(until, untilParams);
+        content.addView(repeatRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final String[] repeatValues = {"none", "daily", "weekly", "monthly", "yearly"};
+        final String[] repeatLabels = {"不重复", "每天", "每周", "每月", "每年"};
+        Runnable updateRepeat = () -> {
+            String label = ChinaHolidays.recurrenceLabel(recurrence[0]);
+            repeatView.setText("重复: " + (label.isEmpty() ? "不重复" : label));
+            boolean repeating = !"none".equals(recurrence[0]);
+            until.setVisibility(repeating ? View.VISIBLE : View.GONE);
+            if (!repeating) until.setText("");
+        };
+        repeatView.setOnClickListener(view -> choose(activity, "重复", repeatLabels,
+                indexOf(repeatValues, recurrence[0]), (dialog, which) -> {
+                    recurrence[0] = repeatValues[which];
+                    updateRepeat.run();
+                }));
+        updateRepeat.run();
+
         LinearLayout input = row(activity);
         input.setGravity(Gravity.CENTER_VERTICAL);
         input.setPadding(0, dp(activity, 8), 0, dp(activity, 8));
@@ -558,10 +607,29 @@ public final class MiniApps {
         submit[0] = () -> {
             String text = title.getText().toString().trim();
             if (text.isEmpty()) return;
+            String untilText = until.getText().toString().trim();
+            if ("none".equals(recurrence[0])) {
+                untilText = "";
+            } else if (!untilText.isEmpty()) {
+                try {
+                    LocalDate end = LocalDate.parse(untilText);
+                    if (end.isBefore(selected[0])) {
+                        toast(activity, "结束日期不能早于开始日期");
+                        return;
+                    }
+                } catch (Exception error) {
+                    toast(activity, "结束日期格式应为 YYYY-MM-DD");
+                    return;
+                }
+            }
             store.addCalendarEvent(selected[0].toString(),
-                    time.getText().toString().trim(), text, "");
+                    time.getText().toString().trim(), text, "",
+                    recurrence[0], untilText);
             title.setText("");
             time.setText("");
+            until.setText("");
+            recurrence[0] = "none";
+            updateRepeat.run();
             rebuild[0].run();
             reload[0].run();
         };
@@ -578,6 +646,22 @@ public final class MiniApps {
 
         rebuild[0] = () -> {
             monthLabel.setText(MONTH.format(month[0]).toUpperCase(Locale.ROOT));
+            Map<String, ChinaHolidays.Holiday> holidays =
+                    ChinaHolidays.get(activity, month[0].getYear());
+            String holidaySummary = ChinaHolidays.monthSummary(activity, month[0]);
+            if (holidaySummary.isEmpty()) {
+                holidaysView.setVisibility(View.GONE);
+            } else {
+                holidaysView.setText("HOLIDAYS  ·  " + holidaySummary);
+                holidaysView.setVisibility(View.VISIBLE);
+            }
+            ChinaHolidays.ensure(activity, month[0].getYear(),
+                    () -> activity.runOnUiThread(() -> {
+                        if (rebuild[0] != null) {
+                            rebuild[0].run();
+                            reload[0].run();
+                        }
+                    }));
             grid.removeAllViews();
             int leading = month[0].atDay(1).getDayOfWeek().getValue() - 1;
             int days = month[0].lengthOfMonth();
@@ -595,15 +679,34 @@ public final class MiniApps {
                             0, dp(activity, 33), 1f));
                     if (number >= 1 && number <= days) {
                         LocalDate date = month[0].atDay(number);
+                        ChinaHolidays.Holiday holiday = holidays.get(date.toString());
                         boolean hasEvents = !store.eventsOn(date.toString()).isEmpty();
-                        cell.setText(hasEvents ? number + "·" : String.valueOf(number));
+                        SpannableStringBuilder cellText =
+                                new SpannableStringBuilder(String.valueOf(number));
+                        if (hasEvents) cellText.append("·");
+                        if (holiday != null) {
+                            int markStart = cellText.length() + 1;
+                            cellText.append(" ").append(holiday.holiday ? "休" : "班");
+                            cellText.setSpan(new RelativeSizeSpan(0.58f),
+                                    markStart, cellText.length(),
+                                    SpannableStringBuilder.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            cellText.setSpan(new ForegroundColorSpan(activity.getColor(
+                                            holiday.holiday ? R.color.accent : R.color.muted)),
+                                    markStart, cellText.length(),
+                                    SpannableStringBuilder.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        }
+                        cell.setText(cellText);
                         boolean isSelected = date.equals(selected[0]);
                         if (isSelected) {
                             cell.setTextColor(activity.getColor(R.color.accent));
                             cell.setTypeface(Typeface.create("sans-serif-black",
                                     Typeface.NORMAL));
+                        } else if (holiday != null && holiday.holiday) {
+                            cell.setTextColor(activity.getColor(R.color.accent));
                         } else if (hasEvents) {
                             cell.setTextColor(activity.getColor(R.color.accent));
+                        } else if (holiday != null) {
+                            cell.setTextColor(activity.getColor(R.color.ink_soft));
                         }
                         cell.setClickable(true);
                         cell.setOnClickListener(view -> {
@@ -622,9 +725,43 @@ public final class MiniApps {
             eventsLabel.setText("EVENTS  ·  " + PRETTY_DATE.format(selected[0])
                     .toUpperCase(Locale.ROOT));
             eventList.removeAllViews();
+            ChinaHolidays.Holiday holiday = ChinaHolidays.day(activity, selected[0]);
+            if (holiday != null) {
+                LinearLayout item = row(activity);
+                item.setGravity(Gravity.CENTER_VERTICAL);
+                item.setPadding(0, dp(activity, 8), 0, dp(activity, 8));
+                TextView when = label(activity, holiday.holiday ? "休" : "班",
+                        10, Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                        activity.getColor(holiday.holiday ? R.color.accent : R.color.muted));
+                when.setGravity(Gravity.CENTER_VERTICAL);
+                item.addView(when, new LinearLayout.LayoutParams(dp(activity, 46),
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+                LinearLayout body = new LinearLayout(activity);
+                body.setOrientation(LinearLayout.VERTICAL);
+                TextView text = label(activity, holiday.name, 15,
+                        Typeface.create("sans-serif-light", Typeface.NORMAL),
+                        activity.getColor(R.color.ink));
+                text.setMaxLines(2);
+                text.setEllipsize(TextUtils.TruncateAt.END);
+                body.addView(text);
+                String metaText = holiday.holiday
+                        ? "法定假期"
+                        : "调休上班" + (holiday.target.isEmpty() ? "" : " · " + holiday.target);
+                TextView meta = label(activity, metaText, 9,
+                        Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                        activity.getColor(R.color.muted));
+                meta.setPadding(0, dp(activity, 2), 0, 0);
+                body.addView(meta);
+                item.addView(body, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                eventList.addView(item, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                eventList.addView(line(activity), new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1)));
+            }
             List<MiniAppStore.CalendarEvent> events = store.eventsOn(selected[0].toString());
             if (events.isEmpty()) {
-                addEmpty(activity, eventList, "NO EVENTS");
+                if (holiday == null) addEmpty(activity, eventList, "NO EVENTS");
                 return;
             }
             for (MiniAppStore.CalendarEvent event : events) {
@@ -637,12 +774,28 @@ public final class MiniApps {
                 when.setGravity(Gravity.CENTER_VERTICAL);
                 item.addView(when, new LinearLayout.LayoutParams(dp(activity, 46),
                         ViewGroup.LayoutParams.WRAP_CONTENT));
+                LinearLayout body = new LinearLayout(activity);
+                body.setOrientation(LinearLayout.VERTICAL);
                 TextView text = label(activity, event.title, 15,
                         Typeface.create("sans-serif-light", Typeface.NORMAL),
                         activity.getColor(R.color.ink));
                 text.setMaxLines(2);
                 text.setEllipsize(TextUtils.TruncateAt.END);
-                item.addView(text, new LinearLayout.LayoutParams(
+                body.addView(text);
+                String repeat = ChinaHolidays.recurrenceLabel(event.recurrence);
+                if (!repeat.isEmpty()) {
+                    StringBuilder metaText = new StringBuilder(repeat);
+                    if (!event.until.isEmpty()) metaText.append(" · 至 ").append(event.until);
+                    if (!event.date.equals(selected[0].toString())) {
+                        metaText.append(" · 自 ").append(event.date);
+                    }
+                    TextView meta = label(activity, metaText.toString(), 9,
+                            Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                            activity.getColor(R.color.muted));
+                    meta.setPadding(0, dp(activity, 2), 0, 0);
+                    body.addView(meta);
+                }
+                item.addView(body, new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 TextView delete = label(activity, "×", 18,
                         Typeface.create("sans-serif-light", Typeface.NORMAL),

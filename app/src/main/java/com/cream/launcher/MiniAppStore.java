@@ -65,23 +65,52 @@ public final class MiniAppStore {
         public final String time;
         public final String title;
         public final String note;
+        public final String recurrence;
+        public final String until;
 
-        CalendarEvent(String id, String date, String time, String title, String note) {
+        CalendarEvent(String id, String date, String time, String title, String note,
+                      String recurrence, String until) {
             this.id = id;
             this.date = date;
             this.time = time == null ? "" : time;
             this.title = title;
             this.note = note == null ? "" : note;
+            this.recurrence = normalizeRecurrence(recurrence);
+            this.until = until == null ? "" : until.trim();
         }
 
         JSONObject toJson() {
             JSONObject object = new JSONObject();
             try {
                 object.put("id", id).put("date", date).put("time", time)
-                        .put("title", title).put("note", note);
+                        .put("title", title).put("note", note)
+                        .put("recurrence", recurrence).put("until", until);
             } catch (Exception ignored) {
             }
             return object;
+        }
+    }
+
+    public static final class CalendarOccurrence {
+        public final CalendarEvent event;
+        public final String date;
+
+        CalendarOccurrence(CalendarEvent event, String date) {
+            this.event = event;
+            this.date = date;
+        }
+    }
+
+    private static String normalizeRecurrence(String value) {
+        if (value == null) return "none";
+        switch (value.trim().toLowerCase(Locale.ROOT)) {
+            case "daily":
+            case "weekly":
+            case "monthly":
+            case "yearly":
+                return value.trim().toLowerCase(Locale.ROOT);
+            default:
+                return "none";
         }
     }
 
@@ -212,7 +241,9 @@ public final class MiniAppStore {
                 if (object == null) continue;
                 items.add(new CalendarEvent(object.optString("id"),
                         object.optString("date"), object.optString("time"),
-                        object.optString("title"), object.optString("note")));
+                        object.optString("title"), object.optString("note"),
+                        object.optString("recurrence", "none"),
+                        object.optString("until", "")));
             }
             items.sort(Comparator.comparing((CalendarEvent event) -> event.date)
                     .thenComparing(event -> event.time)
@@ -224,20 +255,88 @@ public final class MiniAppStore {
 
     public List<CalendarEvent> eventsOn(String date) {
         List<CalendarEvent> items = new ArrayList<>();
-        for (CalendarEvent event : calendarEvents()) {
-            if (date == null || date.equals(event.date)) items.add(event);
+        List<CalendarEvent> all = calendarEvents();
+        if (date == null || date.isEmpty()) return all;
+        LocalDate target;
+        try {
+            target = LocalDate.parse(date);
+        } catch (Exception error) {
+            return items;
+        }
+        for (CalendarEvent event : all) {
+            if (occursOn(event, target)) items.add(event);
         }
         return items;
     }
 
+    public List<CalendarOccurrence> calendarOccurrences(String from, String to) {
+        List<CalendarOccurrence> out = new ArrayList<>();
+        LocalDate start;
+        LocalDate end;
+        try {
+            start = LocalDate.parse(from);
+            end = LocalDate.parse(to);
+        } catch (Exception error) {
+            return out;
+        }
+        if (end.isBefore(start)) return out;
+        LocalDate last = start.plusDays(365);
+        if (end.isAfter(last)) end = last;
+        List<CalendarEvent> all = calendarEvents();
+        for (LocalDate date = start; !date.isAfter(end); date = date.plusDays(1)) {
+            for (CalendarEvent event : all) {
+                if (occursOn(event, date)) {
+                    out.add(new CalendarOccurrence(event, date.toString()));
+                }
+            }
+        }
+        return out;
+    }
+
+    private static boolean occursOn(CalendarEvent event, LocalDate target) {
+        LocalDate start;
+        try {
+            start = LocalDate.parse(event.date);
+        } catch (Exception error) {
+            return false;
+        }
+        if (target.isBefore(start)) return false;
+        if (event.until != null && !event.until.isEmpty()) {
+            try {
+                if (target.isAfter(LocalDate.parse(event.until))) return false;
+            } catch (Exception ignored) {
+                // An invalid end date should not hide the whole series.
+            }
+        }
+        switch (event.recurrence == null ? "none" : event.recurrence) {
+            case "daily":
+                return true;
+            case "weekly":
+                return start.getDayOfWeek() == target.getDayOfWeek();
+            case "monthly":
+                return start.getDayOfMonth() == target.getDayOfMonth();
+            case "yearly":
+                return start.getMonthValue() == target.getMonthValue()
+                        && start.getDayOfMonth() == target.getDayOfMonth();
+            default:
+                return start.equals(target);
+        }
+    }
+
     public CalendarEvent addCalendarEvent(String date, String time, String title, String note) {
+        return addCalendarEvent(date, time, title, note, "none", "");
+    }
+
+    public CalendarEvent addCalendarEvent(String date, String time, String title, String note,
+                                          String recurrence, String until) {
         synchronized (LOCK) {
             String cleanTitle = title == null ? "" : title.trim();
             if (cleanTitle.isEmpty()) return null;
             CalendarEvent event = new CalendarEvent(UUID.randomUUID().toString(),
                     date == null || date.isEmpty() ? today() : date,
                     time == null ? "" : time.trim(), cleanTitle,
-                    note == null ? "" : note.trim());
+                    note == null ? "" : note.trim(),
+                    recurrence, until);
             JSONArray array = load(KEY_CALENDAR);
             array.put(event.toJson());
             save(KEY_CALENDAR, array);

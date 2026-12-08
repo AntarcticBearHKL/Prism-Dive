@@ -128,6 +128,7 @@ public final class AgentChatController {
                     + "- 支出默认付款账户“现金”，收入默认收款账户“现金”；用户没说的账户或类别用合理默认，并在 reply 里简短说明。\n"
                     + "- 查账或看三张表用 ledger 的 summary；回答给结论和关键数字，不要贴原始 JSON。\n"
                     + "- 待办、日程、日记分别用 todo、local_calendar、diary；用户说“记一下”时落到对应工具，不要只回复记住了。\n"
+                    + "- 日程支持 repeat（daily/weekly/monthly/yearly）和 until；中国法定假期由本地缓存自动显示，不需要手工添加。\n"
                     + "\n"
                     + "【最终报告】\n"
                     + "- 任务的结果需要结构化呈现时，用 present_report：调研、分析、整理、周报、方案结论、设备操作结果。\n"

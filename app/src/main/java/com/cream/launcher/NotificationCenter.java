@@ -29,6 +29,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Notifications are captured here and removed from the system shade. This
@@ -93,6 +96,9 @@ public final class NotificationCenter {
     private final AtomicFile file;
     private final AtomicFile historyFile;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService saveExecutor = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean itemsSavePending = new AtomicBoolean(false);
+    private final AtomicBoolean historySavePending = new AtomicBoolean(false);
     private final Object saveLock = new Object();
     private final LinkedHashMap<String, Item> items = new LinkedHashMap<>();
     private final LinkedHashMap<String, Item> history = new LinkedHashMap<>();
@@ -119,7 +125,7 @@ public final class NotificationCenter {
         loadHistory();
         if (history.isEmpty() && !items.isEmpty()) {
             history.putAll(items);
-            saveHistoryNow();
+            scheduleHistorySave();
         }
     }
 
@@ -199,7 +205,7 @@ public final class NotificationCenter {
             trimHistory();
         }
         scheduleSave();
-        saveHistoryNow();
+        scheduleHistorySave();
         notifyChanged();
     }
 
@@ -270,9 +276,19 @@ public final class NotificationCenter {
     }
 
     private void scheduleSave() {
-        // Write synchronously: the service cancels the system copy right
-        // after capture, so the report row must already be on disk.
-        saveNow();
+        // Keep the row in memory immediately, but write off the main thread.
+        if (!itemsSavePending.compareAndSet(false, true)) return;
+        try {
+            saveExecutor.execute(() -> {
+                try {
+                    saveNow();
+                } finally {
+                    itemsSavePending.set(false);
+                }
+            });
+        } catch (Exception error) {
+            itemsSavePending.set(false);
+        }
     }
 
     private void saveNow() {
@@ -290,6 +306,21 @@ public final class NotificationCenter {
                 if (output != null) file.failWrite(output);
                 Log.w(TAG, "Unable to save notification report", error);
             }
+        }
+    }
+
+    private void scheduleHistorySave() {
+        if (!historySavePending.compareAndSet(false, true)) return;
+        try {
+            saveExecutor.execute(() -> {
+                try {
+                    saveHistoryNow();
+                } finally {
+                    historySavePending.set(false);
+                }
+            });
+        } catch (Exception error) {
+            historySavePending.set(false);
         }
     }
 
