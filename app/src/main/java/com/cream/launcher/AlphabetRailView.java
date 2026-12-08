@@ -24,8 +24,6 @@ public final class AlphabetRailView extends View {
         void onScrub(float position);
 
         void onLetter(String letter);
-
-        void onSearch();
     }
 
     private static final int TOUCH_WIDTH_DP = 84;
@@ -38,7 +36,6 @@ public final class AlphabetRailView extends View {
     private static final float SLOT_MAX_DP = 30f;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint searchPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final List<String> letters = new ArrayList<>();
     private Listener listener;
     private float activePosition = -1f;
@@ -46,8 +43,6 @@ public final class AlphabetRailView extends View {
     private int touchIndex = -1;
     private int hapticIndex = -1;
     private boolean touching;
-    private boolean searchZone;
-    private boolean searchTriggered;
     private boolean leftHanded;
 
     public AlphabetRailView(Context context) {
@@ -64,10 +59,6 @@ public final class AlphabetRailView extends View {
         paint.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
         paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
                 BASE_TEXT_SP, getResources().getDisplayMetrics()));
-        searchPaint.setStyle(Paint.Style.STROKE);
-        searchPaint.setStrokeWidth(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP,
-                1.4f, getResources().getDisplayMetrics()));
-        searchPaint.setStrokeCap(Paint.Cap.ROUND);
         setContentDescription("Alphabet index");
         setClickable(true);
     }
@@ -91,8 +82,6 @@ public final class AlphabetRailView extends View {
         touchIndex = -1;
         hapticIndex = -1;
         touching = false;
-        searchZone = false;
-        searchTriggered = false;
         invalidate();
     }
 
@@ -122,8 +111,6 @@ public final class AlphabetRailView extends View {
     /** Drop any in-flight scrub when the rail is hidden mid-gesture. */
     public void cancelTouch() {
         touching = false;
-        searchZone = false;
-        searchTriggered = false;
         touchPosition = -1f;
         touchIndex = -1;
         hapticIndex = -1;
@@ -134,8 +121,6 @@ public final class AlphabetRailView extends View {
     public void beginExternalScrub(float y) {
         if (letters.isEmpty()) return;
         touching = true;
-        searchZone = false;
-        searchTriggered = false;
         scrubAt(y);
     }
 
@@ -149,8 +134,6 @@ public final class AlphabetRailView extends View {
     public void endExternalScrub() {
         if (!touching) return;
         touching = false;
-        searchZone = false;
-        searchTriggered = false;
         if (touchPosition >= 0f) activePosition = touchPosition;
         touchPosition = -1f;
         if (listener != null && touchIndex >= 0 && touchIndex < letters.size()) {
@@ -179,23 +162,15 @@ public final class AlphabetRailView extends View {
     private float slotHeight() {
         if (letters.isEmpty()) return 0f;
         float available = availableHeight();
-        // The search glyph is the final row, directly under the last letter.
         return Math.max(1f, Math.min(dp(SLOT_MAX_DP),
-                available / (letters.size() + 1)));
+                available / Math.max(1, letters.size())));
     }
 
     private float blockTop() {
-        float slot = slotHeight();
-        float block = slot * (letters.size() + 1);
-        return getPaddingTop() + Math.max(0f, (availableHeight() - block) / 2f);
-    }
-
-    private float searchTop() {
-        return blockTop() + slotHeight() * letters.size();
-    }
-
-    private float searchCenterY() {
-        return blockTop() + slotHeight() * (letters.size() + 0.5f);
+        // The alphabet sits in the lower part of the list, its last letter
+        // just above the bottom inset — not at the top and not centred.
+        float block = slotHeight() * letters.size();
+        return getPaddingTop() + Math.max(0f, availableHeight() - block);
     }
 
     @Override
@@ -209,7 +184,7 @@ public final class AlphabetRailView extends View {
         float baseSize = sp(BASE_TEXT_SP);
         int accent = getContext().getColor(R.color.accent);
         int muted = getContext().getColor(R.color.muted);
-        boolean touchActive = touching && !searchZone;
+        boolean touchActive = touching;
         float focus = touchActive ? touchPosition : activePosition;
         int activeIndex = focus < 0f ? -1 : Math.round(focus);
 
@@ -239,14 +214,6 @@ public final class AlphabetRailView extends View {
             canvas.restore();
         }
 
-        // The search glyph is the final row, attached to the last letter.
-        float searchX = baseX;
-        float searchY = searchCenterY();
-        searchPaint.setColor(searchZone ? accent : muted);
-        canvas.drawCircle(searchX, searchY, dp(5.2f), searchPaint);
-        float handle = leftHanded ? -1f : 1f;
-        canvas.drawLine(searchX + handle * dp(3.7f), searchY + dp(3.7f),
-                searchX + handle * dp(8.2f), searchY + dp(8.2f), searchPaint);
     }
 
     @Override
@@ -257,20 +224,7 @@ public final class AlphabetRailView extends View {
             case MotionEvent.ACTION_MOVE:
                 getParent().requestDisallowInterceptTouchEvent(true);
                 touching = true;
-                float y = event.getY();
-                boolean inSearch = y >= searchTop();
-                searchZone = inSearch;
-                if (inSearch) {
-                    if (!searchTriggered) {
-                        searchTriggered = true;
-                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                        if (listener != null) listener.onSearch();
-                    }
-                    invalidate();
-                    return true;
-                }
-                searchTriggered = false;
-                scrubAt(y);
+                scrubAt(event.getY());
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:

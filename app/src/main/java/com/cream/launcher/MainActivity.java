@@ -649,10 +649,6 @@ public class MainActivity extends Activity implements LifecycleOwner {
                 syncAlphabetRail();
             }
 
-            @Override
-            public void onSearch() {
-                activateSearch();
-            }
         });
 
         resultsList.addOnScrollListener(new RecyclerView.OnScrollListener() {
@@ -1038,7 +1034,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
 
     private int centerOffsetForSection(String letter) {
         int content = appIndexAdapter.offsetForLetter(letter,
-                appRowHeightPx(), appHeaderHeightPx());
+                appRowHeightPx(), appHeaderHeightPx(), dp(64));
         if (content < 0) return 0;
         int top = resultsList.getPaddingTop();
         // The selected section title appears at one third of the viewport,
@@ -1049,10 +1045,10 @@ public class MainActivity extends Activity implements LifecycleOwner {
 
     private void updateAppListBottomPadding() {
         if (resultsList == null) return;
-        // The last section must be able to travel all the way up to the
-        // one-third anchor, so reserve the remaining two thirds below it.
-        int padding = Math.round(resultsList.getHeight() * 2f / 3f);
-        if (padding <= 0 || resultsList.getPaddingBottom() == padding) return;
+        // Keep only a small breathing room under the last app. The old
+        // two-thirds reserve left a large blank page at the bottom.
+        int padding = dp(16);
+        if (resultsList.getPaddingBottom() == padding) return;
         resultsList.setPadding(resultsList.getPaddingLeft(), resultsList.getPaddingTop(),
                 resultsList.getPaddingRight(), padding);
     }

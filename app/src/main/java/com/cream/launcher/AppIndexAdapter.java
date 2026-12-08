@@ -121,10 +121,8 @@ public final class AppIndexAdapter extends RecyclerView.Adapter<RecyclerView.Vie
                            List<AppEntry> pinned) {
         rows.clear();
         favoriteKeys.clear();
-        if (searchMode) {
-            rows.add(Row.searchHeader());
-            rows.add(Row.search());
-        }
+        // Search is always the very first row, whether or not it is active.
+        rows.add(Row.search());
         Set<String> pinnedKeys = new HashSet<>();
         if (!searchMode && pinned != null && !pinned.isEmpty()) {
             rows.add(Row.header("★"));
@@ -147,13 +145,6 @@ public final class AppIndexAdapter extends RecyclerView.Adapter<RecyclerView.Vie
                 }
             }
             rows.add(Row.app(app));
-        }
-        if (!searchMode) {
-            // The SEARCH menu is the last entry of the normal index; it holds
-            // exactly one row, the search field. Entering it lifts the same
-            // section to the top for typing.
-            rows.add(Row.searchHeader());
-            rows.add(Row.search());
         }
         notifyDataSetChanged();
     }
@@ -205,11 +196,13 @@ public final class AppIndexAdapter extends RecyclerView.Adapter<RecyclerView.Vie
     }
 
     /** Pixel offset of a section header, using the fixed row heights. */
-    public int offsetForLetter(String letter, int appHeightPx, int headerHeightPx) {
+    public int offsetForLetter(String letter, int appHeightPx, int headerHeightPx,
+                               int searchHeightPx) {
         int offset = 0;
         for (Row row : rows) {
             if (!row.searchHeader && letter != null && letter.equals(row.header)) return offset;
-            offset += row.header != null ? headerHeightPx : appHeightPx;
+            offset += row.searchRow ? searchHeightPx
+                    : (row.header != null ? headerHeightPx : appHeightPx);
         }
         return -1;
     }
