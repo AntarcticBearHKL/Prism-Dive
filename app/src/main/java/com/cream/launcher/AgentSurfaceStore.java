@@ -30,7 +30,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public final class AgentSurfaceStore {
     private static final String TAG = "CreamSurfaces";
     private static final String FILE_NAME = "agent_surfaces.json";
-    private static final int MAX_SURFACES = 80;
+    private static final int MAX_SURFACES = 200;
 
     public interface Listener {
         void onSurfacesChanged();
@@ -114,6 +114,14 @@ public final class AgentSurfaceStore {
         return result;
     }
 
+    /** Every surface ever kept, newest first, for the report log. */
+    public synchronized List<AgentSurface> allSurfaces() {
+        List<AgentSurface> result = new ArrayList<>(surfaces.values());
+        result.sort(Comparator.comparingLong(
+                (AgentSurface surface) -> surface.updatedAt).reversed());
+        return result;
+    }
+
     /** Waiting questions/confirmations first; otherwise the newest home report. */
     @Nullable
     public synchronized AgentSurface activeHomeSurface() {
@@ -172,12 +180,14 @@ public final class AgentSurfaceStore {
     public synchronized void removeForConversation(String conversationId) {
         if (conversationId == null) return;
         boolean changed = false;
-        List<String> remove = new ArrayList<>();
-        for (AgentSurface surface : surfaces.values()) {
-            if (conversationId.equals(surface.conversationId)) remove.add(surface.id);
-        }
-        for (String id : remove) {
-            surfaces.remove(id);
+        for (AgentSurface surface : new ArrayList<>(surfaces.values())) {
+            if (!conversationId.equals(surface.conversationId)) continue;
+            if (surface.isWaiting()) {
+                surface.markDismissed("conversation removed");
+            } else {
+                surface.markSuperseded("conversation removed");
+            }
+            surfaces.put(surface.id, surface);
             changed = true;
         }
         if (changed) {

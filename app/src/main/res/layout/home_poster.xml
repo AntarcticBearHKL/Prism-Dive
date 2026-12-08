@@ -285,7 +285,7 @@
                             android:maxLines="1"
                             android:text="WANT"
                             android:textColor="@color/ink"
-                            android:textSize="20sp" />
+                            android:textSize="17sp" />
 
                         <TextView
                             android:layout_width="wrap_content"
@@ -297,7 +297,7 @@
                             android:maxLines="1"
                             android:text="TYPE A WISH"
                             android:textColor="@color/muted"
-                            android:textSize="9sp" />
+                            android:textSize="8sp" />
                     </LinearLayout>
 
                     <View
@@ -326,7 +326,7 @@
                             android:maxLines="1"
                             android:text="PERCEIVE"
                             android:textColor="@color/ink"
-                            android:textSize="20sp" />
+                            android:textSize="17sp" />
 
                         <TextView
                             android:layout_width="wrap_content"
@@ -338,7 +338,7 @@
                             android:maxLines="1"
                             android:text="OPEN CAMERA"
                             android:textColor="@color/muted"
-                            android:textSize="9sp" />
+                            android:textSize="8sp" />
                     </LinearLayout>
 
                     <View
@@ -367,7 +367,7 @@
                             android:maxLines="1"
                             android:text="HISTORY"
                             android:textColor="@color/ink"
-                            android:textSize="20sp" />
+                            android:textSize="17sp" />
 
                         <TextView
                             android:layout_width="wrap_content"
@@ -379,7 +379,48 @@
                             android:maxLines="1"
                             android:text="AGENT TRACE"
                             android:textColor="@color/muted"
-                            android:textSize="9sp" />
+                            android:textSize="8sp" />
+                    </LinearLayout>
+
+                    <View
+                        android:layout_width="1dp"
+                        android:layout_height="28dp"
+                        android:layout_gravity="center_vertical"
+                        android:background="@color/line" />
+
+                    <LinearLayout
+                        android:id="@+id/home_records_action"
+                        android:layout_width="0dp"
+                        android:layout_height="60dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/deck_action_line_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif-black"
+                            android:includeFontPadding="false"
+                            android:letterSpacing="-0.02"
+                            android:maxLines="1"
+                            android:text="RECORDS"
+                            android:textColor="@color/ink"
+                            android:textSize="17sp" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:fontFamily="sans-serif-medium"
+                            android:includeFontPadding="false"
+                            android:letterSpacing="0.16"
+                            android:maxLines="1"
+                            android:text="REPORT LOG"
+                            android:textColor="@color/muted"
+                            android:textSize="8sp" />
                     </LinearLayout>
                 </LinearLayout>
             </LinearLayout>

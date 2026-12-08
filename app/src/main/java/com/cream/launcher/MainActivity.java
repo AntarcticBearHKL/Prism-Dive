@@ -269,6 +269,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private RecyclerView homePerceiveRow;
     private View homeAppRows;
     private View homeHistoryAction;
+    private View homeRecordsAction;
     private View homeIntentWant;
     private View homeIntentPerceive;
     private LinearLayout homeCards;
@@ -482,6 +483,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         homePerceiveRow.setLayoutManager(new LinearLayoutManager(this));
         homeAppRows = findViewById(R.id.home_bottom_bar);
         homeHistoryAction = findViewById(R.id.home_history_action);
+        homeRecordsAction = findViewById(R.id.home_records_action);
         homeIntentWant = findViewById(R.id.home_intent_want);
         homeIntentPerceive = findViewById(R.id.home_intent_perceive);
         nowDateView = findViewById(R.id.home_now_date);
@@ -2410,6 +2412,10 @@ public class MainActivity extends Activity implements LifecycleOwner {
             PressMotion.attach(homeHistoryAction, 0.985f, 0.6f);
             homeHistoryAction.setOnClickListener(view -> openChatHistory());
         }
+        if (homeRecordsAction != null) {
+            PressMotion.attach(homeRecordsAction, 0.985f, 0.6f);
+            homeRecordsAction.setOnClickListener(view -> openReportArchive());
+        }
         mainHandler.removeCallbacks(clockRunnable);
         mainHandler.post(clockRunnable);
     }
@@ -2881,6 +2887,121 @@ public class MainActivity extends Activity implements LifecycleOwner {
             miniAppHost.setVisibility(View.GONE);
         }
         openTask(task);
+    }
+
+    /** One list for every user-visible report, reply, approval, form and notice. */
+    private void openReportArchive() {
+        List<MiniApps.ReportEntry> entries = new ArrayList<>();
+        if (surfaceStore != null) {
+            for (AgentSurface surface : surfaceStore.allSurfaces()) {
+                if (surface == null) continue;
+                final String surfaceId = surface.id;
+                entries.add(new MiniApps.ReportEntry(
+                        reportLogType(surface.type),
+                        reportLogTitle(surface),
+                        reportLogSubtitle(surface),
+                        reportLogStatus(surface),
+                        surface.updatedAt,
+                        () -> {
+                            AgentSurface latest = surfaceStore == null
+                                    ? null : surfaceStore.get(surfaceId);
+                            if (latest != null) openSurfaceFullPage(latest);
+                        }));
+            }
+        }
+        if (notificationCenter != null) {
+            for (NotificationCenter.Item item : notificationCenter.history()) {
+                final NotificationCenter.Item notice = item;
+                String title = item.title == null ? "" : item.title.trim();
+                if (title.isEmpty()) title = item.appLabel;
+                String subtitle = item.body == null ? "" : item.body.trim();
+                if (!item.appLabel.isEmpty() && !item.appLabel.equals(title)) {
+                    subtitle = subtitle.isEmpty()
+                            ? item.appLabel : subtitle + " · " + item.appLabel;
+                }
+                entries.add(new MiniApps.ReportEntry("NOTICE",
+                        title.isEmpty() ? "通知" : title, subtitle, "",
+                        item.postTime, () -> showNotificationRecord(notice)));
+            }
+        }
+        entries.sort((a, b) -> Long.compare(b.time, a.time));
+        showInternalPage(MiniApps.createReportLog(this, entries, this::closeMiniApp),
+                this::closeMiniApp);
+    }
+
+    private void showNotificationRecord(NotificationCenter.Item item) {
+        if (item == null) return;
+        StringBuilder body = new StringBuilder();
+        if (!item.appLabel.isEmpty()) body.append(item.appLabel).append("\n");
+        if (!item.title.isEmpty()) body.append(item.title).append("\n");
+        if (!item.body.isEmpty()) body.append("\n").append(item.body).append("\n");
+        body.append("\n").append(reportLogTime(item.postTime));
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle("通知记录")
+                .setMessage(body.toString().trim())
+                .setNegativeButton("关闭", null);
+        if (!item.packageName.isEmpty()) {
+            builder.setPositiveButton("打开应用",
+                    (dialog, which) -> openPackage(item.packageName));
+        }
+        builder.show();
+    }
+
+    private static String reportLogType(String type) {
+        if (AgentSurface.TYPE_REPLY.equals(type)) return "REPLY";
+        if (AgentSurface.TYPE_REPORT.equals(type)) return "REPORT";
+        if (AgentSurface.TYPE_QUESTION.equals(type)) return "QUESTION";
+        if (AgentSurface.TYPE_CONFIRMATION.equals(type)) return "APPROVAL";
+        if (AgentSurface.TYPE_FORM.equals(type)) return "FORM";
+        if (AgentSurface.TYPE_CHECKLIST.equals(type)) return "CHECKLIST";
+        if (AgentSurface.TYPE_PROGRESS.equals(type)) return "PROGRESS";
+        if (AgentSurface.TYPE_TIMELINE.equals(type)) return "TIMELINE";
+        if (AgentSurface.TYPE_COMPARISON.equals(type)) return "COMPARE";
+        if (AgentSurface.TYPE_ALERT.equals(type)) return "ALERT";
+        if (AgentSurface.TYPE_ARTIFACT.equals(type)) return "ARTIFACT";
+        if (AgentSurface.TYPE_NOTIFICATION.equals(type)) return "NOTICE";
+        return type == null || type.isEmpty() ? "SURFACE" : type.toUpperCase(Locale.ROOT);
+    }
+
+    private static String reportLogTitle(AgentSurface surface) {
+        String title = surface.title == null ? "" : surface.title.trim();
+        if (!title.isEmpty()) return title;
+        if (AgentSurface.TYPE_REPLY.equals(surface.type)) return "回复";
+        if (AgentSurface.TYPE_ALERT.equals(surface.type)) return "提醒";
+        if (AgentSurface.TYPE_ARTIFACT.equals(surface.type)) return "内容";
+        return reportLogType(surface.type);
+    }
+
+    private static String reportLogSubtitle(AgentSurface surface) {
+        String subtitle = surface.subtitle == null ? "" : surface.subtitle.trim();
+        if (!subtitle.isEmpty()) return RichText.excerpt(subtitle, 220);
+        return RichText.excerpt(surfaceBody(surface), 220);
+    }
+
+    private static String surfaceBody(AgentSurface surface) {
+        if (surface.payload == null) return "";
+        String[] keys = {"summary", "text", "question", "context", "action",
+                "target", "description", "content", "cause", "note", "recommendation"};
+        for (String key : keys) {
+            String value = surface.payload.optString(key, "").trim();
+            if (!value.isEmpty()) return value;
+        }
+        return "";
+    }
+
+    private static String reportLogStatus(AgentSurface surface) {
+        if (surface.isWaiting()) return "WAITING";
+        if (AgentSurface.STATUS_ANSWERED.equals(surface.status)) return "ANSWERED";
+        if (AgentSurface.STATUS_DISMISSED.equals(surface.status)) return "DISMISSED";
+        if (AgentSurface.STATUS_SUPERSEDED.equals(surface.status)) return "SUPERSEDED";
+        if (AgentSurface.STATUS_EXPIRED.equals(surface.status)) return "EXPIRED";
+        return "";
+    }
+
+    private static String reportLogTime(long millis) {
+        if (millis <= 0L) return "";
+        return new SimpleDateFormat("MMM d, HH:mm", Locale.ENGLISH)
+                .format(new Date(millis)).toUpperCase(Locale.ROOT);
     }
 
     private void showInternalPage(View page) {

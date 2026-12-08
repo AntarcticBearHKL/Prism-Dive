@@ -19,8 +19,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
@@ -55,10 +57,31 @@ public final class MiniApps {
         }
     }
 
+    public static final class ReportEntry {
+        public final String type;
+        public final String title;
+        public final String subtitle;
+        public final String status;
+        public final long time;
+        public final Runnable open;
+
+        public ReportEntry(String type, String title, String subtitle, String status,
+                           long time, Runnable open) {
+            this.type = type == null ? "" : type;
+            this.title = title == null ? "" : title;
+            this.subtitle = subtitle == null ? "" : subtitle;
+            this.status = status == null ? "" : status;
+            this.time = time;
+            this.open = open;
+        }
+    }
+
     private static final DateTimeFormatter MONTH =
             DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH);
     private static final DateTimeFormatter PRETTY_DATE =
             DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ENGLISH);
+    private static final DateTimeFormatter RECORD_TIME =
+            DateTimeFormatter.ofPattern("MMM d, HH:mm", Locale.ENGLISH);
 
     private MiniApps() {
     }
@@ -204,6 +227,124 @@ public final class MiniApps {
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1)));
         }
         return root;
+    }
+
+    /** The report log: every reply, report, approval, form and notice in one list. */
+    public static View createReportLog(Activity activity, List<ReportEntry> entries,
+                                       Runnable onBack) {
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(activity.getColor(R.color.cream));
+        root.setPadding(dp(activity, 20), 0, dp(activity, 20), 0);
+
+        LinearLayout bar = row(activity);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(0, dp(activity, 16), 0, dp(activity, 12));
+        TextView back = label(activity, "BACK", 10, Typeface.create(
+                "sans-serif-medium", Typeface.NORMAL), activity.getColor(R.color.muted));
+        back.setLetterSpacing(0.18f);
+        back.setGravity(Gravity.CENTER_VERTICAL);
+        back.setMinHeight(dp(activity, 28));
+        back.setClickable(true);
+        PressMotion.attach(back);
+        back.setOnClickListener(view -> onBack.run());
+        bar.addView(back, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        View spacer = new View(activity);
+        bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView title = label(activity, "REPORT LOG", 10, Typeface.create(
+                "sans-serif-medium", Typeface.NORMAL), activity.getColor(R.color.ink_soft));
+        title.setLetterSpacing(0.16f);
+        title.setGravity(Gravity.END);
+        bar.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(bar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(line(activity), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1)));
+
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(0, dp(activity, 2), 0, dp(activity, 8));
+        scroll.addView(list, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        if (entries == null || entries.isEmpty()) {
+            addEmpty(activity, list, "NO REPORTS YET");
+            return root;
+        }
+        for (ReportEntry entry : entries) {
+            LinearLayout item = new LinearLayout(activity);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setPadding(0, dp(activity, 10), 0, dp(activity, 10));
+            item.setClickable(true);
+            item.setFocusable(true);
+            PressMotion.attach(item);
+            item.setOnClickListener(view -> {
+                if (entry.open != null) entry.open.run();
+            });
+
+            LinearLayout meta = row(activity);
+            meta.setGravity(Gravity.CENTER_VERTICAL);
+            TextView type = label(activity, entry.type, 9, Typeface.create(
+                    "sans-serif-medium", Typeface.NORMAL), activity.getColor(R.color.accent));
+            type.setLetterSpacing(0.14f);
+            meta.addView(type);
+            if (!entry.status.isEmpty()) {
+                TextView status = label(activity, entry.status, 9, Typeface.create(
+                        "sans-serif-medium", Typeface.NORMAL),
+                        activity.getColor("WAITING".equals(entry.status)
+                                ? R.color.accent : R.color.muted));
+                status.setLetterSpacing(0.12f);
+                status.setPadding(dp(activity, 10), 0, 0, 0);
+                meta.addView(status);
+            }
+            View spacer2 = new View(activity);
+            meta.addView(spacer2, new LinearLayout.LayoutParams(0, 1, 1f));
+            TextView time = label(activity, recordTime(entry.time), 9, Typeface.create(
+                    "sans-serif-medium", Typeface.NORMAL), activity.getColor(R.color.muted));
+            time.setLetterSpacing(0.06f);
+            meta.addView(time);
+            item.addView(meta);
+
+            TextView headline = label(activity, entry.title, 16, Typeface.create(
+                    "sans-serif-light", Typeface.NORMAL), activity.getColor(R.color.ink));
+            headline.setMaxLines(2);
+            headline.setEllipsize(TextUtils.TruncateAt.END);
+            headline.setPadding(0, dp(activity, 5), 0, 0);
+            item.addView(headline);
+            if (!entry.subtitle.isEmpty()) {
+                TextView subtitle = label(activity, entry.subtitle, 11, Typeface.create(
+                        "sans-serif-light", Typeface.NORMAL), activity.getColor(R.color.ink_soft));
+                subtitle.setMaxLines(3);
+                subtitle.setEllipsize(TextUtils.TruncateAt.END);
+                subtitle.setLineSpacing(0f, 1.3f);
+                subtitle.setPadding(0, dp(activity, 4), 0, 0);
+                item.addView(subtitle);
+            }
+            list.addView(item, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            list.addView(line(activity), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1)));
+        }
+        return root;
+    }
+
+    private static String recordTime(long millis) {
+        if (millis <= 0L) return "";
+        try {
+            return Instant.ofEpochMilli(millis)
+                    .atZone(ZoneId.systemDefault())
+                    .format(RECORD_TIME)
+                    .toUpperCase(Locale.ROOT);
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     private static void buildTodo(Activity activity, LinearLayout content) {

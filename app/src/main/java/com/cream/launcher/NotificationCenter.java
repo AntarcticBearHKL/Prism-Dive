@@ -38,7 +38,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public final class NotificationCenter {
     private static final String TAG = "CreamNotifications";
     private static final String FILE_NAME = "notification_cards.json";
+    private static final String HISTORY_FILE = "notification_history.json";
     private static final int MAX_ITEMS = 60;
+    private static final int MAX_HISTORY = 200;
 
     public interface Listener {
         void onNotificationsChanged();
@@ -89,9 +91,11 @@ public final class NotificationCenter {
 
     private final Context context;
     private final AtomicFile file;
+    private final AtomicFile historyFile;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Object saveLock = new Object();
     private final LinkedHashMap<String, Item> items = new LinkedHashMap<>();
+    private final LinkedHashMap<String, Item> history = new LinkedHashMap<>();
     private final Map<String, StatusBarNotification> live = new HashMap<>();
     private final Map<String, String> labels = new HashMap<>();
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
@@ -110,7 +114,13 @@ public final class NotificationCenter {
     private NotificationCenter(Context context) {
         this.context = context;
         file = new AtomicFile(new File(context.getFilesDir(), FILE_NAME));
+        historyFile = new AtomicFile(new File(context.getFilesDir(), HISTORY_FILE));
         load();
+        loadHistory();
+        if (history.isEmpty() && !items.isEmpty()) {
+            history.putAll(items);
+            saveHistoryNow();
+        }
     }
 
     public void addListener(Listener value) {
@@ -183,15 +193,25 @@ public final class NotificationCenter {
 
         synchronized (this) {
             items.put(item.key, item);
+            history.put(item.key, item);
             live.put(item.key, sbn);
             trim();
+            trimHistory();
         }
         scheduleSave();
+        saveHistoryNow();
         notifyChanged();
     }
 
     public synchronized List<Item> list() {
         List<Item> copy = new ArrayList<>(items.values());
+        copy.sort(Comparator.comparingLong((Item item) -> item.postTime).reversed());
+        return copy;
+    }
+
+    /** Everything ever captured for the report log, even after the card is cleared. */
+    public synchronized List<Item> history() {
+        List<Item> copy = new ArrayList<>(history.values());
         copy.sort(Comparator.comparingLong((Item item) -> item.postTime).reversed());
         return copy;
     }
@@ -233,6 +253,16 @@ public final class NotificationCenter {
         }
     }
 
+    private void trimHistory() {
+        if (history.size() <= MAX_HISTORY) return;
+        List<Map.Entry<String, Item>> sorted = new ArrayList<>(history.entrySet());
+        sorted.sort(Comparator.comparingLong(entry -> entry.getValue().postTime));
+        int remove = history.size() - MAX_HISTORY;
+        for (int i = 0; i < remove && i < sorted.size(); i++) {
+            history.remove(sorted.get(i).getKey());
+        }
+    }
+
     private void notifyChanged() {
         for (Listener listener : listeners) {
             mainHandler.post(listener::onNotificationsChanged);
@@ -263,6 +293,24 @@ public final class NotificationCenter {
         }
     }
 
+    private void saveHistoryNow() {
+        JSONArray array = new JSONArray();
+        synchronized (this) {
+            for (Item item : history.values()) array.put(item.toJson());
+        }
+        synchronized (saveLock) {
+            FileOutputStream output = null;
+            try {
+                output = historyFile.startWrite();
+                output.write(array.toString().getBytes(StandardCharsets.UTF_8));
+                historyFile.finishWrite(output);
+            } catch (Exception error) {
+                if (output != null) historyFile.failWrite(output);
+                Log.w(TAG, "Unable to save notification history", error);
+            }
+        }
+    }
+
     private void load() {
         if (!file.getBaseFile().exists()) return;
         FileInputStream input = null;
@@ -281,6 +329,34 @@ public final class NotificationCenter {
             }
         } catch (Exception error) {
             Log.w(TAG, "Unable to load notification report", error);
+        } finally {
+            if (input != null) {
+                try {
+                    input.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private void loadHistory() {
+        if (!historyFile.getBaseFile().exists()) return;
+        FileInputStream input = null;
+        try {
+            input = historyFile.openRead();
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                output.write(buffer, 0, read);
+            }
+            JSONArray saved = new JSONArray(output.toString(StandardCharsets.UTF_8.name()));
+            for (int i = 0; i < saved.length(); i++) {
+                Item item = Item.fromJson(saved.optJSONObject(i));
+                if (item != null) history.put(item.key, item);
+            }
+        } catch (Exception error) {
+            Log.w(TAG, "Unable to load notification history", error);
         } finally {
             if (input != null) {
                 try {
