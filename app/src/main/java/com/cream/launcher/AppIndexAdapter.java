@@ -75,6 +75,12 @@ public final class AppIndexAdapter extends RecyclerView.Adapter<RecyclerView.Vie
         searchMode = active;
         if (!active) {
             focusSearchPending = false;
+            if (searchInput != null) {
+                bindingQuery = true;
+                searchInput.setText("");
+                bindingQuery = false;
+            }
+            searchQuery = "";
             searchInput = null;
         }
     }

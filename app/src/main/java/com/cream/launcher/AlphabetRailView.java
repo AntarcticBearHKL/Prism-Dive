@@ -24,6 +24,8 @@ public final class AlphabetRailView extends View {
         void onScrub(float position);
 
         void onLetter(String letter);
+
+        void onSearch();
     }
 
     private static final int TOUCH_WIDTH_DP = 84;
@@ -36,6 +38,7 @@ public final class AlphabetRailView extends View {
     private static final float SLOT_MAX_DP = 30f;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint searchPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final List<String> letters = new ArrayList<>();
     private Listener listener;
     private float activePosition = -1f;
@@ -43,6 +46,7 @@ public final class AlphabetRailView extends View {
     private int touchIndex = -1;
     private int hapticIndex = -1;
     private boolean touching;
+    private boolean searchZone;
     private boolean leftHanded;
 
     public AlphabetRailView(Context context) {
@@ -59,6 +63,10 @@ public final class AlphabetRailView extends View {
         paint.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
         paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
                 BASE_TEXT_SP, getResources().getDisplayMetrics()));
+        searchPaint.setStyle(Paint.Style.STROKE);
+        searchPaint.setStrokeWidth(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP,
+                1.6f, getResources().getDisplayMetrics()));
+        searchPaint.setStrokeCap(Paint.Cap.ROUND);
         setContentDescription("Alphabet index");
         setClickable(true);
     }
@@ -82,6 +90,7 @@ public final class AlphabetRailView extends View {
         touchIndex = -1;
         hapticIndex = -1;
         touching = false;
+        searchZone = false;
         invalidate();
     }
 
@@ -111,6 +120,7 @@ public final class AlphabetRailView extends View {
     /** Drop any in-flight scrub when the rail is hidden mid-gesture. */
     public void cancelTouch() {
         touching = false;
+        searchZone = false;
         touchPosition = -1f;
         touchIndex = -1;
         hapticIndex = -1;
@@ -149,7 +159,7 @@ public final class AlphabetRailView extends View {
         int width = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP,
                 TOUCH_WIDTH_DP, getResources().getDisplayMetrics());
         int height = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP,
-                30 * Math.max(1, letters.size()) + 24, getResources().getDisplayMetrics());
+                30 * Math.max(1, letters.size() + 1) + 24, getResources().getDisplayMetrics());
         setMeasuredDimension(
                 resolveSize(width, widthMeasureSpec),
                 resolveSize(height, heightMeasureSpec));
@@ -163,14 +173,13 @@ public final class AlphabetRailView extends View {
         if (letters.isEmpty()) return 0f;
         float available = availableHeight();
         return Math.max(1f, Math.min(dp(SLOT_MAX_DP),
-                available / Math.max(1, letters.size())));
+                available / Math.max(1, letters.size() + 1)));
     }
 
     private float blockTop() {
-        // The alphabet sits in the lower part of the list, its last letter
-        // just above the bottom inset — not at the top and not centred.
-        float block = slotHeight() * letters.size();
-        return getPaddingTop() + Math.max(0f, availableHeight() - block);
+        // Halfway between the vertically centred block and the bottom edge.
+        float block = slotHeight() * (letters.size() + 1);
+        return getPaddingTop() + Math.max(0f, (availableHeight() - block) * 0.75f);
     }
 
     @Override
@@ -194,6 +203,15 @@ public final class AlphabetRailView extends View {
         paint.setTextSize(baseSize);
         Paint.FontMetrics metrics = paint.getFontMetrics();
         float baseline = -(metrics.ascent + metrics.descent) / 2f;
+
+        // The magnifier occupies the row above A and opens the search field.
+        float searchY = top + slot * 0.5f;
+        searchPaint.setColor(searchZone ? accent : muted);
+        canvas.drawCircle(baseX, searchY, dp(5.4f), searchPaint);
+        float handle = leftHanded ? -1f : 1f;
+        canvas.drawLine(baseX + handle * dp(3.8f), searchY + dp(3.8f),
+                baseX + handle * dp(8.4f), searchY + dp(8.4f), searchPaint);
+
         for (int i = 0; i < count; i++) {
             float influence = 0f;
             if (touchActive) {
@@ -205,7 +223,7 @@ public final class AlphabetRailView extends View {
                     ? blend(muted, accent, influence)
                     : (i == activeIndex ? accent : muted));
 
-            float centerY = top + slot * (i + 0.5f);
+            float centerY = top + slot * (i + 1.5f);
             float bulge = touchActive ? dp(BULGE_MAX_DP) * influence : 0f;
             canvas.save();
             canvas.translate(leftHanded ? baseX + bulge : baseX - bulge, centerY);
@@ -216,20 +234,47 @@ public final class AlphabetRailView extends View {
 
     }
 
+    private boolean inSearchZone(float y) {
+        float top = blockTop();
+        return y >= top && y < top + slotHeight();
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (letters.isEmpty() || getVisibility() != VISIBLE) return false;
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                getParent().requestDisallowInterceptTouchEvent(true);
+                if (inSearchZone(event.getY())) {
+                    searchZone = true;
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                    invalidate();
+                    return true;
+                }
+                touching = true;
+                scrubAt(event.getY());
+                return true;
             case MotionEvent.ACTION_MOVE:
                 getParent().requestDisallowInterceptTouchEvent(true);
+                if (searchZone) return true;
                 touching = true;
                 scrubAt(event.getY());
                 return true;
             case MotionEvent.ACTION_UP:
+                getParent().requestDisallowInterceptTouchEvent(false);
+                if (searchZone) {
+                    searchZone = false;
+                    invalidate();
+                    if (listener != null) listener.onSearch();
+                    return true;
+                }
+                endExternalScrub();
+                return true;
             case MotionEvent.ACTION_CANCEL:
                 getParent().requestDisallowInterceptTouchEvent(false);
+                searchZone = false;
                 endExternalScrub();
+                invalidate();
                 return true;
             default:
                 return true;
@@ -243,7 +288,7 @@ public final class AlphabetRailView extends View {
         if (slot <= 0f) return;
 
         float raw = (y - top) / slot;
-        float position = Math.max(0f, Math.min(count - 1, raw - 0.5f));
+        float position = Math.max(0f, Math.min(count - 1, raw - 1.5f));
         touchPosition = position;
 
         int nearest = Math.max(0, Math.min(count - 1, Math.round(position)));

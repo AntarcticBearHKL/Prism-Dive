@@ -359,7 +359,6 @@ public class MainActivity extends Activity implements LifecycleOwner {
 
     private final Runnable appReloadRunnable = this::loadApps;
     private final Runnable homeEntranceRunnable = this::playHomeEntrance;
-    private final Runnable railFadeRunnable = this::fadeAlphabetRail;
     private final Runnable wishTickerRunnable = new Runnable() {
         @Override
         public void run() {
@@ -655,6 +654,10 @@ public class MainActivity extends Activity implements LifecycleOwner {
                 syncAlphabetRail();
             }
 
+            @Override
+            public void onSearch() {
+                activateSearch();
+            }
         });
 
         resultsList.addOnScrollListener(new RecyclerView.OnScrollListener() {
@@ -1095,24 +1098,15 @@ public class MainActivity extends Activity implements LifecycleOwner {
                 || alphabetRail.getVisibility() != View.VISIBLE) {
             return;
         }
-        mainHandler.removeCallbacks(railFadeRunnable);
         alphabetRail.animate().cancel();
         if (alphabetRail.getAlpha() < 1f) {
             alphabetRail.animate().alpha(1f).setDuration(140L).start();
         } else {
             alphabetRail.setAlpha(1f);
         }
-        mainHandler.postDelayed(railFadeRunnable, 1100L);
-    }
-
-    private void fadeAlphabetRail() {
-        if (alphabetRail == null || alphabetRail.isTouching() || searchMode) return;
-        alphabetRail.animate().cancel();
-        alphabetRail.animate().alpha(0f).setDuration(650L).start();
     }
 
     private void hideAlphabetRailNow() {
-        mainHandler.removeCallbacks(railFadeRunnable);
         if (alphabetRail == null) return;
         alphabetRail.cancelTouch();
         alphabetRail.animate().cancel();
@@ -5526,7 +5520,6 @@ public class MainActivity extends Activity implements LifecycleOwner {
     protected void onDestroy() {
         mainHandler.removeCallbacks(appReloadRunnable);
         mainHandler.removeCallbacks(clockRunnable);
-        mainHandler.removeCallbacks(railFadeRunnable);
         mainHandler.removeCallbacks(homeEntranceRunnable);
         if (surfaceStore != null) surfaceStore.removeListener(surfaceListener);
         if (notificationCenter != null) {
