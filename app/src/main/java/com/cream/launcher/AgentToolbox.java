@@ -1,0 +1,1376 @@
+package com.cream.launcher;
+
+import android.app.Activity;
+import android.app.AlarmManager;
+import android.app.AlertDialog;
+import android.app.AppOpsManager;
+import android.app.KeyguardManager;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.admin.DevicePolicyManager;
+import android.app.usage.UsageEvents;
+import android.app.usage.UsageStatsManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ComponentName;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import android.location.Geocoder;
+import android.location.Location;
+import android.location.LocationManager;
+import android.media.AudioManager;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.StatFs;
+import android.provider.AlarmClock;
+import android.provider.Settings;
+import android.util.Log;
+import android.view.KeyEvent;
+import android.widget.Toast;
+
+import androidx.core.content.FileProvider;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** All real tools exposed to the desktop Agent. No screen simulation. */
+public final class AgentToolbox {
+    private static final String TAG = "CreamTools";
+    private static final int REQUEST_PERMISSION = 9101;
+
+    private final Activity activity;
+    private final AgentHost host;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    public AgentToolbox(Activity activity, AgentHost host) {
+        this.activity = activity;
+        this.host = host;
+    }
+
+    public static final class Result {
+        public String content = "{}";
+        public String summary = "";
+        public boolean error;
+    }
+
+    public static final class ShellResult {
+        public String output = "";
+        public int exitCode = -1;
+        public boolean timedOut;
+    }
+
+    public Result run(String name, JSONObject args) {
+        try {
+            switch (name) {
+                case "open": return open(args);
+                case "list_apps": return listApps(args);
+                case "app_manage": return appManage(args);
+                case "permission_manage": return permissionList(args);
+                case "observe_screen":
+                case "capture_screenshot":
+                case "wait_for_text":
+                case "open_accessibility_settings":
+                case "tap_element":
+                case "long_press_element":
+                case "type_text":
+                case "scroll":
+                case "press_key":
+                case "tap_point":
+                case "swipe_point":
+                    return AgentUiToolbox.run(activity, name, args);
+                case "device_status": return deviceStatus();
+                case "get_location": return getLocation(args);
+                case "clipboard": return clipboard(args);
+                case "play_glyph_sequence": return glyphSequence(args);
+                case "set_volume": return setVolume(args);
+                case "set_brightness": return setBrightness(args);
+                case "set_network": return setNetwork(args);
+                case "set_dnd": return setDnd(args);
+                case "set_flashlight": return setFlashlight(args);
+                case "media_control": return mediaControl(args);
+                case "set_alarm": return setAlarm(args);
+                case "cancel_alarm": return cancelAlarm(args);
+                case "set_timer": return setTimer(args);
+                case "set_wallpaper": return setWallpaper(args);
+                case "lock_screen": return lockScreen();
+                case "set_setting": return setSetting(args);
+                case "run_shell": return runShell(args);
+                case "todo":
+                case "local_calendar":
+                case "diary":
+                case "ledger":
+                    return AgentLifeToolbox.run(activity, name, args);
+                default:
+                    if (name.startsWith("web_") || name.startsWith("fetch_")) {
+                        return AgentWebToolbox.run(activity, name, args);
+                    }
+                    if (name.endsWith("_files") || name.equals("read_file")
+                            || name.equals("write_file") || name.equals("list_files")) {
+                        return AgentFileToolbox.run(activity, name, args);
+                    }
+                    if (name.contains("contact") || name.contains("sms")
+                            || name.contains("message") || name.contains("calendar")
+                            || name.contains("notification")
+                            || name.equals("call")) {
+                        return AgentCommToolbox.run(activity, name, args);
+                    }
+                    return err("未知工具: " + name);
+            }
+        } catch (SecurityException error) {
+            return err("权限不足: " + message(error));
+        } catch (Throwable error) {
+            Log.e(TAG, "Tool " + name + " failed", error);
+            return err(error.getClass().getSimpleName() + ": " + message(error));
+        }
+    }
+
+    public JSONArray definitions() {
+        JSONArray tools = new JSONArray();
+        try {
+            tools.put(tool("open", "按包名、应用名或 URI 打开应用或页面。",
+                    new String[]{"target"}, new JSONObject()
+                            .put("target", p("string", "包名、应用名或 URI"))
+                            .put("type", e("app 或 uri", "app", "uri"))
+                            .put("fresh", p("boolean", "重新从启动页打开"))));
+            tools.put(tool("list_apps", "列出已安装应用，可按名称或包名筛选。",
+                    new String[]{}, new JSONObject()
+                            .put("query", p("string", "名称或包名的一部分"))));
+            tools.put(tool("app_manage", "安装 APK 或打开系统卸载确认。",
+                    new String[]{"action"}, new JSONObject()
+                            .put("action", e("操作", "install", "uninstall"))
+                            .put("package", p("string", "Android 包名"))
+                            .put("path", p("string", "APK 文件路径（install 用）"))));
+            tools.put(tool("permission_manage", "列出应用已申请和已授予的权限（不做授予/撤销）。",
+                    new String[]{"action"}, new JSONObject()
+                            .put("action", e("操作", "list"))
+                            .put("package", p("string", "Android 包名"))));
+            tools.put(tool("observe_screen",
+                    "读取当前屏幕的无障碍 UI 树，返回带元素编号（e1、e2…）的紧凑大纲。"
+                            + "操作其他 App 前先调用；优先用 tap_element/type_text/scroll，坐标只在没有 eid 时用。",
+                    new String[]{}, new JSONObject()
+                            .put("max_nodes", p("integer", "返回元素上限 40-240，默认 120"))));
+            tools.put(tool("capture_screenshot",
+                    "把当前屏幕保存为 PNG，并附到下一轮模型输入做视觉定位。只在需要看图时调用，不要每步截图。",
+                    new String[]{}, new JSONObject()));
+            tools.put(tool("wait_for_text",
+                    "等待屏幕出现指定文字或 contentDescription，返回匹配的 eid 和最新 UI 大纲。",
+                    new String[]{"text"}, new JSONObject()
+                            .put("text", p("string", "要等待的文字"))
+                            .put("timeout_ms", p("integer", "最长等待 500-30000ms，默认 8000"))));
+            tools.put(tool("open_accessibility_settings",
+                    "打开系统无障碍设置页，让用户启用 Cream 的屏幕服务。",
+                    new String[]{}, new JSONObject()));
+            tools.put(tool("tap_element",
+                    "按 eid 点击元素；优先使用，不要猜坐标。",
+                    new String[]{"eid"}, new JSONObject()
+                            .put("eid", p("string", "observe_screen 返回的元素编号，如 e12"))));
+            tools.put(tool("long_press_element",
+                    "按 eid 长按元素。",
+                    new String[]{"eid"}, new JSONObject()
+                            .put("eid", p("string", "元素编号，如 e12"))));
+            tools.put(tool("type_text",
+                    "替换可编辑元素的文字，可选按回车提交。",
+                    new String[]{"eid", "text"}, new JSONObject()
+                            .put("eid", p("string", "可编辑元素编号"))
+                            .put("text", p("string", "要写入的文字"))
+                            .put("submit", p("boolean", "写入后按回车/IME 动作"))));
+            tools.put(tool("scroll",
+                    "滚动或滑动。传 eid 时优先使用该元素的滚动容器，否则在屏幕上滑动。",
+                    new String[]{"direction"}, new JSONObject()
+                            .put("direction", e("手指滑动方向", "up", "down", "left", "right"))
+                            .put("eid", p("string", "可选：滚动容器元素编号"))));
+            tools.put(tool("press_key",
+                    "按 Android 全局按键。",
+                    new String[]{"key"}, new JSONObject()
+                            .put("key", e("按键", "back", "home", "recents", "notifications"))));
+            tools.put(tool("tap_point",
+                    "按 0-1000 归一化坐标点击；仅在拿不到 eid 时使用。",
+                    new String[]{"x", "y"}, new JSONObject()
+                            .put("x", p("integer", "0-1000"))
+                            .put("y", p("integer", "0-1000"))));
+            tools.put(tool("swipe_point",
+                    "在 0-1000 归一化坐标之间滑动；仅在拿不到 eid 时使用。",
+                    new String[]{"start_x", "start_y", "end_x", "end_y"}, new JSONObject()
+                            .put("start_x", p("integer", "0-1000"))
+                            .put("start_y", p("integer", "0-1000"))
+                            .put("end_x", p("integer", "0-1000"))
+                            .put("end_y", p("integer", "0-1000"))
+                            .put("duration_ms", p("integer", "80-3000，默认 300"))));
+            tools.put(tool("device_status", "读取电量、存储、网络、屏幕、音量、勿扰、锁屏、媒体和闹钟。",
+                    new String[]{}, new JSONObject()));
+            tools.put(tool("get_location", "读取最后已知经纬度和地址。",
+                    new String[]{}, new JSONObject()
+                            .put("address", p("boolean", "是否反查地址"))));
+            tools.put(tool("clipboard", "读取或写入剪贴板。",
+                    new String[]{"action"}, new JSONObject()
+                            .put("action", e("操作", "read", "write"))
+                            .put("text", p("string", "写入的文本"))));
+            tools.put(tool("play_glyph_sequence", "按指定帧序列和速度播放一次 Glyph 灯效，播放完自动关闭。",
+                    new String[]{"frames"}, new JSONObject()
+                            .put("frames", new JSONObject()
+                                    .put("type", "array")
+                                    .put("description", "帧数组；每帧指定要亮的通道和持续时间")
+                                    .put("items", new JSONObject()
+                                            .put("type", "object")
+                                            .put("properties", new JSONObject()
+                                                    .put("channels", a("要亮的通道：A1/A2/A3/A4；空数组表示全灭"))
+                                                    .put("duration_ms", p("integer", "这一帧持续毫秒，默认 step_ms")))
+                                            .put("required", new JSONArray().put("channels"))))
+                            .put("step_ms", p("integer", "默认每帧毫秒，40-5000，默认 180"))));
+            tools.put(tool("set_volume", "设置媒体/铃声/闹钟音量或铃声模式。",
+                    new String[]{}, new JSONObject()
+                            .put("percent", p("integer", "0-100"))
+                            .put("ringer", e("铃声模式", "normal", "vibrate", "silent"))
+                            .put("stream", e("音量流", "music", "ring", "alarm"))));
+            tools.put(tool("set_brightness", "设置系统屏幕亮度。",
+                    new String[]{"percent"}, new JSONObject()
+                            .put("percent", p("integer", "0-100"))));
+            tools.put(tool("set_network", "开关 WiFi、移动数据、飞行模式或打开 VPN 设置。",
+                    new String[]{"kind", "enabled"}, new JSONObject()
+                            .put("kind", e("网络类型", "wifi", "mobile_data", "airplane", "vpn"))
+                            .put("enabled", p("boolean", "true 开启，false 关闭"))));
+            tools.put(tool("set_dnd", "开启或关闭勿扰模式。",
+                    new String[]{"enabled"}, new JSONObject()
+                            .put("enabled", p("boolean", "true 开启，false 关闭"))));
+            tools.put(tool("set_flashlight", "开关相机闪光灯。",
+                    new String[]{"enabled"}, new JSONObject()
+                            .put("enabled", p("boolean", "true 开启，false 关闭"))));
+            tools.put(tool("media_control", "播放、暂停、上一首、下一首、停止或查看媒体状态。",
+                    new String[]{"action"}, new JSONObject()
+                            .put("action", e("媒体操作", "play", "pause", "next", "previous", "stop", "status"))));
+            tools.put(tool("set_alarm", "在时钟 App 里设置闹钟。",
+                    new String[]{"hour", "minute"}, new JSONObject()
+                            .put("hour", p("integer", "0-23"))
+                            .put("minute", p("integer", "0-59"))
+                            .put("label", p("string", "闹钟名称"))
+                            .put("days", p("string", "逗号分隔：mon,tue,wed,thu,fri,sat,sun"))));
+            tools.put(tool("cancel_alarm", "取消下一个、指定时间或指定标签的闹钟。",
+                    new String[]{}, new JSONObject()
+                            .put("mode", e("匹配方式", "next", "time", "label", "all"))
+                            .put("hour", p("integer", "0-23（mode=time）"))
+                            .put("minute", p("integer", "0-59（mode=time）"))
+                            .put("is_pm", p("boolean", "12 小时制时是否下午（mode=time）"))
+                            .put("label", p("string", "闹钟名称（mode=label）"))));
+            tools.put(tool("set_timer", "在时钟 App 里设置倒计时。",
+                    new String[]{"seconds"}, new JSONObject()
+                            .put("seconds", p("integer", "1-86400"))
+                            .put("label", p("string", "计时器名称"))));
+            tools.put(tool("set_wallpaper", "用图片 URI 或颜色设置系统壁纸。",
+                    new String[]{}, new JSONObject()
+                            .put("uri", p("string", "content:// 或 file:// 图片 URI"))
+                            .put("color", p("string", "#RRGGBB"))));
+            tools.put(tool("lock_screen", "立即锁定屏幕（需设备管理员）。",
+                    new String[]{}, new JSONObject()));
+            tools.put(tool("web_search", "用 DuckDuckGo 搜索网页，返回标题、URL 和摘要。",
+                    new String[]{"query"}, new JSONObject()
+                            .put("query", p("string", "搜索词"))
+                            .put("limit", p("integer", "1-10，默认 5"))));
+            tools.put(tool("fetch_webpage", "抓取网页正文并截断返回。",
+                    new String[]{"url"}, new JSONObject()
+                            .put("url", p("string", "http/https URL"))
+                            .put("max_length", p("integer", "最大字符数，默认 2000"))));
+            tools.put(tool("list_files", "列目录、搜索文件或查看下载。",
+                    new String[]{}, new JSONObject()
+                            .put("path", p("string", "目录路径；空表示存储根"))
+                            .put("query", p("string", "文件名包含"))));
+            tools.put(tool("read_file", "读取文本文件。",
+                    new String[]{"path"}, new JSONObject()
+                            .put("path", p("string", "文件路径"))));
+            tools.put(tool("write_file", "创建、覆盖或追加文本文件。",
+                    new String[]{"path", "content"}, new JSONObject()
+                            .put("path", p("string", "文件路径"))
+                            .put("content", p("string", "UTF-8 文本"))
+                            .put("mode", e("写入模式", "create", "overwrite", "append"))));
+            tools.put(tool("transfer_files", "移动、复制或重命名文件。",
+                    new String[]{"paths", "to"}, new JSONObject()
+                            .put("paths", a("源文件路径数组"))
+                            .put("to", p("string", "目标目录或新路径"))
+                            .put("mode", e("模式", "move", "copy", "rename"))));
+            tools.put(tool("delete_files", "删除文件或移到回收站。",
+                    new String[]{"paths"}, new JSONObject()
+                            .put("paths", a("要删除的文件路径数组"))
+                            .put("trash", p("boolean", "true 移到回收站，默认 true"))));
+            tools.put(tool("search_contacts", "按名字查找联系人电话。",
+                    new String[]{"query"}, new JSONObject()
+                            .put("query", p("string", "名字或部分名字"))
+                            .put("limit", p("integer", "默认 20"))));
+            tools.put(tool("send_sms", "向指定号码发送短信。",
+                    new String[]{"to", "body"}, new JSONObject()
+                            .put("to", p("string", "手机号"))
+                            .put("body", p("string", "短信内容"))));
+            tools.put(tool("call", "拨打号码或联系人。",
+                    new String[]{"to"}, new JSONObject()
+                            .put("to", p("string", "手机号或联系人名"))));
+            tools.put(tool("search_messages", "读取或搜索收件箱/已发送短信。",
+                    new String[]{}, new JSONObject()
+                            .put("query", p("string", "正文关键词"))
+                            .put("box", e("信箱", "inbox", "sent"))));
+            tools.put(tool("calendar_events", "读取时间范围内的日历事件。",
+                    new String[]{}, new JSONObject()
+                            .put("from", p("string", "ISO 日期或日期时间"))
+                            .put("to", p("string", "ISO 日期或日期时间"))
+                            .put("query", p("string", "标题关键词"))));
+            tools.put(tool("calendar_edit", "创建、修改或删除日历事件。",
+                    new String[]{"action"}, new JSONObject()
+                            .put("action", e("操作", "create", "update", "delete"))
+                            .put("event_id", p("integer", "更新/删除用"))
+                            .put("title", p("string", "标题"))
+                            .put("start", p("string", "开始时间"))
+                            .put("end", p("string", "结束时间"))
+                            .put("location", p("string", "地点"))
+                            .put("description", p("string", "备注"))));
+            tools.put(tool("todo", "本地待办：查看、添加、切换完成或删除。",
+                    new String[]{"action"}, new JSONObject()
+                            .put("action", e("操作", "list", "add", "toggle", "remove"))
+                            .put("id", p("string", "待办 id（toggle/remove 用）"))
+                            .put("text", p("string", "待办内容（add 用）"))));
+            tools.put(tool("local_calendar", "本地日历：查看、添加或删除日程。",
+                    new String[]{"action"}, new JSONObject()
+                            .put("action", e("操作", "list", "add", "remove"))
+                            .put("id", p("string", "事件 id（remove 用）"))
+                            .put("date", p("string", "YYYY-MM-DD；默认今天"))
+                            .put("time", p("string", "HH:MM"))
+                            .put("title", p("string", "标题"))
+                            .put("note", p("string", "备注"))));
+            tools.put(tool("diary", "本地日记：查看、添加或删除。",
+                    new String[]{"action"}, new JSONObject()
+                            .put("action", e("操作", "list", "add", "remove"))
+                            .put("id", p("string", "日记 id（remove 用）"))
+                            .put("date", p("string", "YYYY-MM-DD；默认今天"))
+                            .put("title", p("string", "标题"))
+                            .put("body", p("string", "正文"))));
+            tools.put(tool("ledger", "本地记账：查看、添加、删除或汇总收支。",
+                    new String[]{"action"}, new JSONObject()
+                            .put("action", e("操作", "list", "add", "remove", "summary"))
+                            .put("id", p("string", "记录 id（remove 用）"))
+                            .put("date", p("string", "YYYY-MM-DD；默认今天"))
+                            .put("amount", p("number", "金额，必须大于 0"))
+                            .put("type", e("类型", "expense", "income"))
+                            .put("note", p("string", "备注"))));
+            tools.put(tool("list_notifications", "列出当前通知，含可回复通知。",
+                    new String[]{}, new JSONObject()
+                            .put("filter", e("过滤", "all", "repliable"))));
+            tools.put(tool("notification_action", "回复、忽略或执行通知 action。",
+                    new String[]{"key", "action"}, new JSONObject()
+                            .put("key", p("string", "通知 key"))
+                            .put("action", e("操作", "dismiss", "reply", "invoke"))
+                            .put("text", p("string", "回复内容"))));
+            tools.put(tool("send_notification", "发一条本地通知。",
+                    new String[]{"title", "body"}, new JSONObject()
+                            .put("title", p("string", "标题"))
+                            .put("body", p("string", "正文"))));
+            tools.put(tool("set_setting", "读取或写入 system/secure/global 设置；写入需要对应权限。",
+                    new String[]{"namespace", "key"}, new JSONObject()
+                            .put("namespace", e("命名空间", "system", "secure", "global"))
+                            .put("key", p("string", "设置键"))
+                            .put("value", p("string", "留空表示读取"))));
+            tools.put(tool("run_shell", "以应用身份执行 shell 命令，不提权。",
+                    new String[]{"command"}, new JSONObject()
+                            .put("command", p("string", "命令"))
+                            .put("timeout_ms", p("integer", "默认 15000"))));
+        } catch (Exception error) {
+            Log.e(TAG, "Unable to build tool definitions", error);
+        }
+        return tools;
+    }
+
+    // ------------------------------------------------------------------
+    // App tools
+
+    private Result open(JSONObject args) throws Exception {
+        String target = str(args, "target", "");
+        if (target.isEmpty()) return err("target 不能为空");
+        String type = str(args, "type", "app");
+        if ("uri".equals(type) || target.contains("://")) {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(target));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.startActivity(intent);
+            return ok("已打开 " + target, new JSONObject().put("target", target));
+        }
+        String pkg = target;
+        if (activity.getPackageManager().getLaunchIntentForPackage(pkg) == null) {
+            List<AppEntry> matches = host.searchApps(target, 1);
+            if (!matches.isEmpty()) pkg = matches.get(0).component.getPackageName();
+        }
+        Intent launch = activity.getPackageManager().getLaunchIntentForPackage(pkg);
+        if (launch == null) return err("找不到应用: " + target);
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (bool(args, "fresh", false)) {
+            launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
+        activity.startActivity(launch);
+        return ok("已打开 " + pkg, new JSONObject().put("package", pkg));
+    }
+
+    private Result listApps(JSONObject args) throws Exception {
+        String query = str(args, "query", "").toLowerCase(Locale.ROOT);
+        PackageManager pm = activity.getPackageManager();
+        Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> infos = pm.queryIntentActivities(main, 0);
+        List<JSONObject> apps = new ArrayList<>();
+        for (ResolveInfo info : infos) {
+            if (info.activityInfo == null) continue;
+            String label = info.loadLabel(pm).toString();
+            String pkg = info.activityInfo.packageName;
+            if (!query.isEmpty()
+                    && !label.toLowerCase(Locale.ROOT).contains(query)
+                    && !pkg.toLowerCase(Locale.ROOT).contains(query)) continue;
+            JSONObject app = new JSONObject();
+            app.put("label", label);
+            app.put("package", pkg);
+            apps.add(app);
+        }
+        apps.sort(Comparator.comparing(o -> o.optString("label")));
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < Math.min(apps.size(), 300); i++) out.put(apps.get(i));
+        JSONObject data = new JSONObject();
+        data.put("count", out.length());
+        data.put("apps", out);
+        return ok(out.length() + " 个应用", data);
+    }
+
+    private Result appManage(JSONObject args) throws Exception {
+        String action = str(args, "action", "");
+        String pkg = str(args, "package", "");
+        if (!confirm("应用管理", "确定要执行 " + action + " " + pkg + " 吗？")) {
+            return err("用户取消");
+        }
+        switch (action) {
+            case "install": {
+                String path = str(args, "path", "");
+                File file = new File(path);
+                if (!file.isFile()) return err("APK 不存在: " + path);
+                Uri uri = FileProvider.getUriForFile(activity,
+                        activity.getPackageName() + ".files", file);
+                Intent intent = new Intent(Intent.ACTION_INSTALL_PACKAGE)
+                        .setData(uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                | Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(intent);
+                return ok("已打开安装确认", new JSONObject().put("path", path));
+            }
+            case "uninstall": {
+                Intent intent = new Intent(Intent.ACTION_DELETE,
+                        Uri.parse("package:" + pkg))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(intent);
+                return ok("已打开卸载确认", new JSONObject().put("package", pkg));
+            }
+            default:
+                return err("未知 action: " + action + "（只支持 install/uninstall）");
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Device tools
+
+    private Result permissionList(JSONObject args) throws Exception {
+        if (!"list".equals(str(args, "action", "list"))) {
+            return err("只支持 action=list；授予/撤销需要 root/Shizuku，未提供");
+        }
+        String pkg = str(args, "package", "");
+        if (pkg.isEmpty()) return err("package 不能为空");
+        PackageManager pm = activity.getPackageManager();
+        android.content.pm.PackageInfo info = pm.getPackageInfo(
+                pkg, PackageManager.GET_PERMISSIONS);
+        JSONArray permissions = new JSONArray();
+        if (info.requestedPermissions != null) {
+            for (String permission : info.requestedPermissions) {
+                permissions.put(new JSONObject()
+                        .put("permission", permission)
+                        .put("granted", pm.checkPermission(permission, pkg)
+                                == PackageManager.PERMISSION_GRANTED));
+            }
+        }
+        return ok(permissions.length() + " 项权限",
+                new JSONObject().put("package", pkg).put("permissions", permissions));
+    }
+
+    // ------------------------------------------------------------------
+    // Device tools
+
+    private Result deviceStatus() throws Exception {
+        JSONObject data = new JSONObject();
+        try {
+            data.put("now", new java.text.SimpleDateFormat(
+                    "yyyy-MM-dd HH:mm:ss EEEE", Locale.SIMPLIFIED_CHINESE)
+                    .format(new java.util.Date()));
+            data.put("timezone", java.util.TimeZone.getDefault().getID());
+        } catch (Throwable ignored) {
+        }
+        try {
+            Intent battery = activity.registerReceiver(null,
+                    new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (battery != null) {
+                int level = battery.getIntExtra("level", -1);
+                int scale = battery.getIntExtra("scale", 100);
+                int status = battery.getIntExtra("status", -1);
+                JSONObject b = new JSONObject();
+                b.put("percent", scale > 0 ? level * 100 / scale : -1);
+                b.put("charging", status == android.os.BatteryManager.BATTERY_STATUS_CHARGING
+                        || status == android.os.BatteryManager.BATTERY_STATUS_FULL);
+                data.put("battery", b);
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            StatFs stat = new StatFs(Environment.getDataDirectory().getPath());
+            data.put("storage", new JSONObject()
+                    .put("free_gb", stat.getAvailableBytes() / 1_000_000_000.0)
+                    .put("total_gb", stat.getTotalBytes() / 1_000_000_000.0));
+        } catch (Throwable ignored) {
+        }
+        try {
+            ConnectivityManager cm = (ConnectivityManager) activity.getSystemService(
+                    Context.CONNECTIVITY_SERVICE);
+            Network network = cm.getActiveNetwork();
+            NetworkCapabilities caps = network == null ? null : cm.getNetworkCapabilities(network);
+            String type = "none";
+            boolean internet = false;
+            if (caps != null) {
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) type = "wifi";
+                else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) type = "cellular";
+                else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) type = "vpn";
+                else type = "other";
+                internet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            }
+            data.put("network", new JSONObject().put("type", type).put("internet", internet));
+        } catch (Throwable ignored) {
+        }
+        try {
+            AudioManager audio = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
+            JSONObject volume = new JSONObject();
+            volume.put("music", percent(audio.getStreamVolume(AudioManager.STREAM_MUSIC),
+                    audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)));
+            volume.put("ring", percent(audio.getStreamVolume(AudioManager.STREAM_RING),
+                    audio.getStreamMaxVolume(AudioManager.STREAM_RING)));
+            volume.put("alarm", percent(audio.getStreamVolume(AudioManager.STREAM_ALARM),
+                    audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)));
+            volume.put("ringer", ringerName(audio.getRingerMode()));
+            data.put("volume", volume);
+        } catch (Throwable ignored) {
+        }
+        try {
+            NotificationManager nm = (NotificationManager) activity.getSystemService(
+                    Context.NOTIFICATION_SERVICE);
+            int filter = nm.getCurrentInterruptionFilter();
+            data.put("dnd_enabled", filter != NotificationManager.INTERRUPTION_FILTER_ALL);
+            data.put("dnd_filter", dndName(filter));
+        } catch (Throwable ignored) {
+        }
+        try {
+            KeyguardManager km = (KeyguardManager) activity.getSystemService(
+                    Context.KEYGUARD_SERVICE);
+            data.put("locked", km.isKeyguardLocked());
+        } catch (Throwable ignored) {
+        }
+        try {
+            PowerManager pm = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
+            data.put("screen_on", pm.isInteractive());
+            android.util.DisplayMetrics metrics = activity.getResources().getDisplayMetrics();
+            data.put("display", new JSONObject()
+                    .put("width", metrics.widthPixels)
+                    .put("height", metrics.heightPixels)
+                    .put("density", metrics.density));
+            data.put("orientation", activity.getResources().getConfiguration().orientation
+                    == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                    ? "landscape" : "portrait");
+        } catch (Throwable ignored) {
+        }
+        try {
+            AlarmManager am = (AlarmManager) activity.getSystemService(Context.ALARM_SERVICE);
+            AlarmManager.AlarmClockInfo info = am.getNextAlarmClock();
+            if (info != null) data.put("next_alarm_at", info.getTriggerTime());
+        } catch (Throwable ignored) {
+        }
+        try {
+            data.put("media", mediaState());
+        } catch (Throwable ignored) {
+        }
+        try {
+            String foreground = foregroundApp();
+            if (foreground != null) data.put("foreground_app", foreground);
+        } catch (Throwable ignored) {
+        }
+        return ok("设备状态", data);
+    }
+
+    private Result getLocation(JSONObject args) throws Exception {
+        boolean needAddress = bool(args, "address", false);
+        if (!hasPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
+                && !hasPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            requestPermission(android.Manifest.permission.ACCESS_FINE_LOCATION);
+            return err("需要定位权限，已弹出授权框；授权后重试");
+        }
+        LocationManager lm = (LocationManager) activity.getSystemService(Context.LOCATION_SERVICE);
+        Location best = null;
+        try {
+            for (String provider : lm.getProviders(true)) {
+                Location l = lm.getLastKnownLocation(provider);
+                if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
+            }
+        } catch (Throwable ignored) {
+        }
+        if (best == null) return err("暂无最后已知位置，请先打开地图定位后重试");
+        JSONObject data = new JSONObject()
+                .put("lat", best.getLatitude())
+                .put("lng", best.getLongitude())
+                .put("accuracy_m", best.getAccuracy())
+                .put("provider", best.getProvider())
+                .put("time", best.getTime());
+        if (needAddress && Geocoder.isPresent()) {
+            try {
+                List<android.location.Address> addresses = new Geocoder(activity, Locale.getDefault())
+                        .getFromLocation(best.getLatitude(), best.getLongitude(), 1);
+                if (addresses != null && !addresses.isEmpty()) {
+                    data.put("address", addresses.get(0).getAddressLine(0));
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return ok("位置", data);
+    }
+
+    private Result clipboard(JSONObject args) throws Exception {
+        String action = str(args, "action", "read");
+        ClipboardManager cm = (ClipboardManager) activity.getSystemService(
+                Context.CLIPBOARD_SERVICE);
+        if ("write".equals(action)) {
+            String text = str(args, "text", "");
+            onUi(() -> {
+                cm.setPrimaryClip(ClipData.newPlainText("Agent", text));
+                return true;
+            });
+            return ok("已写入剪贴板", new JSONObject().put("length", text.length()));
+        }
+        String text = onUi(() -> {
+            if (!cm.hasPrimaryClip() || cm.getPrimaryClip() == null
+                    || cm.getPrimaryClip().getItemCount() == 0) return "";
+            CharSequence value = cm.getPrimaryClip().getItemAt(0).coerceToText(activity);
+            return value == null ? "" : value.toString();
+        });
+        return ok(text.isEmpty() ? "剪贴板为空" : "剪贴板",
+                new JSONObject().put("text", text));
+    }
+
+    private Result glyphSequence(JSONObject args) throws Exception {
+        JSONArray frames = args.optJSONArray("frames");
+        if (frames == null || frames.length() == 0) return err("frames 不能为空");
+        if (frames.length() > 60) return err("最多 60 帧");
+        int stepMs = Math.max(40, Math.min(5000, args.optInt("step_ms", 180)));
+        List<GlyphController.Step> steps = new ArrayList<>();
+        for (int i = 0; i < frames.length(); i++) {
+            Object raw = frames.opt(i);
+            int[] channels = new int[0];
+            long duration = stepMs;
+            if (raw instanceof JSONObject) {
+                JSONObject frame = (JSONObject) raw;
+                JSONArray list = frame.optJSONArray("channels");
+                if (list != null) channels = glyphChannels(list);
+                duration = Math.max(40, Math.min(5000,
+                        frame.optLong("duration_ms", stepMs)));
+            } else if (raw instanceof JSONArray) {
+                channels = glyphChannels((JSONArray) raw);
+            } else if (raw instanceof String) {
+                int index = glyphChannel((String) raw);
+                if (index >= 0) channels = new int[]{index};
+            }
+            steps.add(new GlyphController.Step(channels, duration));
+        }
+        boolean requested = onUi(() -> host.playGlyphSequence(steps));
+        if (!requested) {
+            // The failed attempt starts a fresh Glyph service connection.
+            // Give the binder a moment, then retry before reporting failure.
+            for (int attempt = 0; attempt < 10 && !requested; attempt++) {
+                Thread.sleep(350L);
+                requested = onUi(() -> host.playGlyphSequence(steps));
+            }
+        }
+        if (!requested) return err("Glyph 服务未就绪");
+        return ok("Glyph 序列已播放（" + steps.size() + " 帧）",
+                new JSONObject().put("frames", steps.size()).put("step_ms", stepMs));
+    }
+
+    private static int[] glyphChannels(JSONArray names) {
+        List<Integer> channels = new ArrayList<>();
+        for (int i = 0; i < names.length(); i++) {
+            int index = glyphChannel(names.optString(i, ""));
+            if (index >= 0 && !channels.contains(index)) channels.add(index);
+        }
+        int[] result = new int[channels.size()];
+        for (int i = 0; i < result.length; i++) result[i] = channels.get(i);
+        return result;
+    }
+
+    private static int glyphChannel(String name) {
+        String value = name == null ? "" : name.trim().toUpperCase(Locale.ROOT)
+                .replace("_", "").replace(" ", "");
+        switch (value) {
+            case "A1":
+            case "1": return 0;
+            case "A2":
+            case "2": return 1;
+            case "A3":
+            case "3": return 2;
+            case "A4":
+            case "4": return 3;
+            default: return -1;
+        }
+    }
+
+    private Result setVolume(JSONObject args) throws Exception {
+        if (!args.has("percent") && !args.has("ringer")) {
+            return err("percent 或 ringer 至少给一个");
+        }
+        AudioManager audio = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
+        String stream = str(args, "stream", "music");
+        int id = "ring".equals(stream) ? AudioManager.STREAM_RING
+                : "alarm".equals(stream) ? AudioManager.STREAM_ALARM
+                : AudioManager.STREAM_MUSIC;
+        if (args.has("percent")) {
+            int percent = Math.max(0, Math.min(100, args.optInt("percent", 50)));
+            int max = audio.getStreamMaxVolume(id);
+            audio.setStreamVolume(id, Math.round(max * percent / 100f), 0);
+        }
+        if (args.has("ringer")) {
+            String ringer = str(args, "ringer", "normal");
+            audio.setRingerMode("silent".equals(ringer) ? AudioManager.RINGER_MODE_SILENT
+                    : "vibrate".equals(ringer) ? AudioManager.RINGER_MODE_VIBRATE
+                    : AudioManager.RINGER_MODE_NORMAL);
+        }
+        return ok("音量已设置", new JSONObject()
+                .put("stream", stream)
+                .put("percent", args.optInt("percent", -1))
+                .put("ringer", ringerName(audio.getRingerMode())));
+    }
+
+    private Result setBrightness(JSONObject args) throws Exception {
+        int percent = Math.max(0, Math.min(100, args.optInt("percent", 50)));
+        if (!Settings.System.canWrite(activity)) {
+            activity.startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                    Uri.parse("package:" + activity.getPackageName()))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return err("需要“修改系统设置”权限，已打开授权页；授权后重试");
+        }
+        int value = Math.max(1, Math.round(percent * 255 / 100f));
+        Settings.System.putInt(activity.getContentResolver(),
+                Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+        Settings.System.putInt(activity.getContentResolver(),
+                Settings.System.SCREEN_BRIGHTNESS, value);
+        return ok("亮度已设置为 " + percent + "%",
+                new JSONObject().put("percent", percent).put("value", value));
+    }
+
+    private Result setNetwork(JSONObject args) throws Exception {
+        String kind = str(args, "kind", "wifi");
+        boolean enabled = bool(args, "enabled", true);
+        if (!confirm("网络开关", "确定要" + (enabled ? "开启 " : "关闭 ") + kind + " 吗？")) {
+            return err("用户取消");
+        }
+        switch (kind) {
+            case "wifi": {
+                android.net.wifi.WifiManager wifi = (android.net.wifi.WifiManager)
+                        activity.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                boolean ok = wifi != null && wifi.setWifiEnabled(enabled);
+                if (!ok) {
+                    ShellResult result = shell("svc wifi " + (enabled ? "enable" : "disable"), 10000);
+                    if (result.exitCode == 0 && !result.timedOut) {
+                        return shellResult("WiFi", result);
+                    }
+                    activity.startActivity(new Intent(Settings.Panel.ACTION_WIFI)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    return err("系统限制直接切换 WiFi，已打开 WiFi 面板；请手动切换");
+                }
+                return ok("WiFi " + (enabled ? "已开启" : "已关闭"),
+                        new JSONObject().put("kind", kind).put("enabled", enabled));
+            }
+            case "mobile_data": {
+                ShellResult result = shell("svc data " + (enabled ? "enable" : "disable"), 10000);
+                if (result.exitCode == 0 && !result.timedOut) {
+                    return shellResult("移动数据", result);
+                }
+                activity.startActivity(new Intent(Settings.ACTION_DATA_USAGE_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return err("系统限制直接切换移动数据，已打开设置页；请手动切换");
+            }
+            case "airplane": {
+                ShellResult result = shell("settings put global airplane_mode_on "
+                        + (enabled ? "1" : "0"), 10000);
+                if (result.exitCode == 0 && !result.timedOut) {
+                    shell("am broadcast -a android.intent.action.AIRPLANE_MODE --ez state "
+                            + enabled, 5000);
+                    return ok("飞行模式 " + (enabled ? "已开启" : "已关闭"),
+                            new JSONObject().put("kind", kind).put("enabled", enabled));
+                }
+                activity.startActivity(new Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return err("系统限制直接切换飞行模式，已打开设置页；请手动切换");
+            }
+            case "vpn": {
+                activity.startActivity(new Intent(Settings.ACTION_VPN_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return err("VPN 需要在系统设置里手动连接，已打开 VPN 设置页");
+            }
+            default:
+                return err("未知 kind: " + kind);
+        }
+    }
+
+    private Result setDnd(JSONObject args) throws Exception {
+        boolean enabled = bool(args, "enabled", true);
+        NotificationManager nm = (NotificationManager) activity.getSystemService(
+                Context.NOTIFICATION_SERVICE);
+        if (!nm.isNotificationPolicyAccessGranted()) {
+            activity.startActivity(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return err("需要勿扰访问权限，已打开授权页；授权后重试");
+        }
+        if (!confirm("勿扰模式", "确定要" + (enabled ? "开启" : "关闭") + "勿扰吗？")) {
+            return err("用户取消");
+        }
+        nm.setInterruptionFilter(enabled
+                ? NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                : NotificationManager.INTERRUPTION_FILTER_ALL);
+        return ok("勿扰 " + (enabled ? "已开启" : "已关闭"),
+                new JSONObject().put("enabled", enabled));
+    }
+
+    private Result setFlashlight(JSONObject args) throws Exception {
+        boolean enabled = bool(args, "enabled", true);
+        if (!hasPermission(android.Manifest.permission.CAMERA)) {
+            requestPermission(android.Manifest.permission.CAMERA);
+            return err("需要相机权限来控制闪光灯，已弹出授权框；授权后重试");
+        }
+        CameraManager cm = (CameraManager) activity.getSystemService(Context.CAMERA_SERVICE);
+        for (String id : cm.getCameraIdList()) {
+            Boolean flash = cm.getCameraCharacteristics(id)
+                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
+            if (Boolean.TRUE.equals(flash)) {
+                cm.setTorchMode(id, enabled);
+                return ok("手电筒 " + (enabled ? "已开启" : "已关闭"),
+                        new JSONObject().put("enabled", enabled).put("camera", id));
+            }
+        }
+        return err("没有找到带闪光灯的摄像头");
+    }
+
+    private Result mediaControl(JSONObject args) throws Exception {
+        String action = str(args, "action", "status");
+        if ("status".equals(action)) return ok("媒体状态", mediaState());
+        int code;
+        switch (action) {
+            case "play": code = KeyEvent.KEYCODE_MEDIA_PLAY; break;
+            case "pause": code = KeyEvent.KEYCODE_MEDIA_PAUSE; break;
+            case "next": code = KeyEvent.KEYCODE_MEDIA_NEXT; break;
+            case "previous": code = KeyEvent.KEYCODE_MEDIA_PREVIOUS; break;
+            case "stop": code = KeyEvent.KEYCODE_MEDIA_STOP; break;
+            default: return err("未知 action: " + action);
+        }
+        AudioManager audio = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
+        audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
+        audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
+        return ok("媒体操作: " + action, new JSONObject().put("action", action));
+    }
+
+    private Result setAlarm(JSONObject args) throws Exception {
+        int hour = Math.max(0, Math.min(23, args.optInt("hour", 7)));
+        int minute = Math.max(0, Math.min(59, args.optInt("minute", 0)));
+        Intent intent = new Intent(AlarmClock.ACTION_SET_ALARM)
+                .putExtra(AlarmClock.EXTRA_HOUR, hour)
+                .putExtra(AlarmClock.EXTRA_MINUTES, minute)
+                .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        String label = str(args, "label", "");
+        if (!label.isEmpty()) intent.putExtra(AlarmClock.EXTRA_MESSAGE, label);
+        String days = str(args, "days", "");
+        if (!days.isEmpty()) {
+            ArrayList<Integer> list = new ArrayList<>();
+            for (String day : days.split(",")) {
+                int value = dayValue(day.trim());
+                if (value >= 0) list.add(value);
+            }
+            if (!list.isEmpty()) intent.putIntegerArrayListExtra(AlarmClock.EXTRA_DAYS, list);
+        }
+        activity.startActivity(intent);
+        return ok(String.format(Locale.ROOT, "已设置闹钟 %02d:%02d", hour, minute),
+                new JSONObject().put("hour", hour).put("minute", minute));
+    }
+
+    private Result cancelAlarm(JSONObject args) throws Exception {
+        String mode = str(args, "mode", "next");
+        Intent intent = new Intent(AlarmClock.ACTION_DISMISS_ALARM)
+                .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        switch (mode) {
+            case "time": {
+                int hour = args.optInt("hour", -1);
+                int minute = args.optInt("minute", -1);
+                if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+                    return err("mode=time 需要合法的 hour/minute");
+                }
+                intent.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE,
+                        AlarmClock.ALARM_SEARCH_MODE_TIME);
+                intent.putExtra(AlarmClock.EXTRA_HOUR, hour);
+                intent.putExtra(AlarmClock.EXTRA_MINUTES, minute);
+                intent.putExtra(AlarmClock.EXTRA_IS_PM, bool(args, "is_pm", hour >= 12));
+                break;
+            }
+            case "label": {
+                String label = str(args, "label", "");
+                if (label.isEmpty()) return err("mode=label 需要 label");
+                intent.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE,
+                        AlarmClock.ALARM_SEARCH_MODE_LABEL);
+                intent.putExtra(AlarmClock.EXTRA_MESSAGE, label);
+                break;
+            }
+            case "all":
+                intent.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE,
+                        AlarmClock.ALARM_SEARCH_MODE_ALL);
+                break;
+            default:
+                intent.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE,
+                        AlarmClock.ALARM_SEARCH_MODE_NEXT);
+                break;
+        }
+        activity.startActivity(intent);
+        return ok("已请求取消闹钟", new JSONObject().put("mode", mode));
+    }
+
+    private Result setTimer(JSONObject args) throws Exception {
+        int seconds = Math.max(1, Math.min(86400, args.optInt("seconds", 60)));
+        Intent intent = new Intent(AlarmClock.ACTION_SET_TIMER)
+                .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+                .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        String label = str(args, "label", "");
+        if (!label.isEmpty()) intent.putExtra(AlarmClock.EXTRA_MESSAGE, label);
+        activity.startActivity(intent);
+        return ok("已设置计时器 " + seconds + " 秒",
+                new JSONObject().put("seconds", seconds));
+    }
+
+    private Result setWallpaper(JSONObject args) throws Exception {
+        Bitmap bitmap = null;
+        String uri = str(args, "uri", "");
+        String color = str(args, "color", "");
+        if (!uri.isEmpty()) {
+            if (uri.startsWith("content://")
+                    && !hasPermission(android.Manifest.permission.READ_MEDIA_IMAGES)
+                    && !hasPermission(android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)) {
+                requestPermission(android.Manifest.permission.READ_MEDIA_IMAGES);
+                return err("需要读取图片权限来解码壁纸，已弹出授权框；授权后重试");
+            }
+            ContentResolver resolver = activity.getContentResolver();
+            try (InputStream input = resolver.openInputStream(Uri.parse(uri))) {
+                bitmap = android.graphics.BitmapFactory.decodeStream(input);
+            }
+        } else if (!color.isEmpty()) {
+            android.util.DisplayMetrics metrics = activity.getResources().getDisplayMetrics();
+            bitmap = Bitmap.createBitmap(metrics.widthPixels, metrics.heightPixels,
+                    Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bitmap);
+            canvas.drawColor(Color.parseColor(color));
+        }
+        if (bitmap == null) return err("需要 uri 或 color");
+        android.app.WallpaperManager manager = android.app.WallpaperManager.getInstance(activity);
+        manager.setBitmap(bitmap, null, true, android.app.WallpaperManager.FLAG_SYSTEM);
+        return ok("壁纸已设置", new JSONObject().put("width", bitmap.getWidth())
+                .put("height", bitmap.getHeight()));
+    }
+
+    private Result lockScreen() throws Exception {
+        DevicePolicyManager dpm = (DevicePolicyManager) activity.getSystemService(
+                Context.DEVICE_POLICY_SERVICE);
+        ComponentName admin = new ComponentName(activity, AgentDeviceAdminReceiver.class);
+        if (!dpm.isAdminActive(admin)) {
+            Intent intent = new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                    .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
+                    .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                            "用于桌面 Agent 的锁屏工具")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.startActivity(intent);
+            return err("需要激活设备管理员，已打开授权页；激活后重试");
+        }
+        if (!confirm("锁屏", "确定要立即锁屏吗？")) return err("用户取消");
+        dpm.lockNow();
+        return ok("已锁屏", new JSONObject());
+    }
+
+    private Result setSetting(JSONObject args) throws Exception {
+        String namespace = str(args, "namespace", "system");
+        String key = str(args, "key", "");
+        if (key.isEmpty()) return err("key 不能为空");
+        String value = str(args, "value", "");
+        ContentResolver resolver = activity.getContentResolver();
+        String current = "system".equals(namespace)
+                ? Settings.System.getString(resolver, key)
+                : "secure".equals(namespace)
+                ? Settings.Secure.getString(resolver, key)
+                : Settings.Global.getString(resolver, key);
+        if (value.isEmpty()) {
+            return ok("设置值", new JSONObject().put("namespace", namespace)
+                    .put("key", key).put("value", current == null ? "" : current));
+        }
+        if (!confirm("系统设置", "确定要写入 " + namespace + "/" + key + " = " + value + " 吗？")) {
+            return err("用户取消");
+        }
+        try {
+            if ("system".equals(namespace)) {
+                if (!Settings.System.canWrite(activity)) {
+                    activity.startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                            Uri.parse("package:" + activity.getPackageName()))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    return err("需要“修改系统设置”权限，已打开授权页；授权后重试");
+                }
+                Settings.System.putString(resolver, key, value);
+            } else if ("secure".equals(namespace)) {
+                if (!hasPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS)) {
+                    return err("需要 WRITE_SECURE_SETTINGS；可用 adb 授予，不需要 root");
+                }
+                Settings.Secure.putString(resolver, key, value);
+            } else {
+                if (!hasPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS)) {
+                    return err("需要 WRITE_SECURE_SETTINGS；可用 adb 授予，不需要 root");
+                }
+                Settings.Global.putString(resolver, key, value);
+            }
+            return ok("已写入 " + namespace + "/" + key,
+                    new JSONObject().put("key", key).put("value", value));
+        } catch (SecurityException error) {
+            return err("写入被系统拒绝: " + message(error));
+        }
+    }
+
+    private Result runShell(JSONObject args) throws Exception {
+        String command = str(args, "command", "");
+        if (command.isEmpty()) return err("command 不能为空");
+        int timeout = Math.max(1000, Math.min(60000, args.optInt("timeout_ms", 15000)));
+        ShellResult result = shell(command, timeout);
+        JSONObject data = new JSONObject()
+                .put("command", command)
+                .put("exit_code", result.exitCode)
+                .put("timed_out", result.timedOut);
+        return result.exitCode == 0 && !result.timedOut
+                ? ok(result.output.isEmpty() ? "命令完成" : result.output, data)
+                : err("Shell 失败（exit " + result.exitCode + "）: " + result.output);
+    }
+
+    // ------------------------------------------------------------------
+    // Helpers
+
+    JSONObject mediaState() throws Exception {
+        JSONObject data = new JSONObject();
+        AudioManager audio = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
+        data.put("playing", audio.isMusicActive());
+        try {
+            NotificationManager nm = (NotificationManager) activity.getSystemService(
+                    Context.NOTIFICATION_SERVICE);
+            ComponentName listener = new ComponentName(activity, AgentNotificationListener.class);
+            if (nm.isNotificationListenerAccessGranted(listener)) {
+                MediaSessionManager msm = (MediaSessionManager) activity.getSystemService(
+                        Context.MEDIA_SESSION_SERVICE);
+                List<MediaController> controllers = msm.getActiveSessions(listener);
+                if (!controllers.isEmpty()) {
+                    MediaController controller = controllers.get(0);
+                    MediaMetadata metadata = controller.getMetadata();
+                    if (metadata != null) {
+                        data.put("title", metadata.getString(MediaMetadata.METADATA_KEY_TITLE));
+                        data.put("artist", metadata.getString(MediaMetadata.METADATA_KEY_ARTIST));
+                    }
+                    if (controller.getPlaybackState() != null) {
+                        data.put("state", controller.getPlaybackState().getState());
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return data;
+    }
+
+    private String foregroundApp() {
+        try {
+            AppOpsManager ops = (AppOpsManager) activity.getSystemService(Context.APP_OPS_SERVICE);
+            int mode = ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    android.os.Process.myUid(), activity.getPackageName());
+            if (mode != AppOpsManager.MODE_ALLOWED) return null;
+            UsageStatsManager usm = (UsageStatsManager) activity.getSystemService(
+                    Context.USAGE_STATS_SERVICE);
+            long now = System.currentTimeMillis();
+            UsageEvents events = usm.queryEvents(now - 60_000, now);
+            String pkg = null;
+            UsageEvents.Event event = new UsageEvents.Event();
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event);
+                if (event.getEventType() == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+                    pkg = event.getPackageName();
+                }
+            }
+            return pkg;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static boolean hasPermission(Activity activity, String permission) {
+        return activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean hasPermission(String permission) {
+        return hasPermission(activity, permission);
+    }
+
+    private void requestPermission(String permission) {
+        requestPermission(activity, permission);
+    }
+
+    static void requestPermission(Activity activity, String permission) {
+        activity.runOnUiThread(() -> activity.requestPermissions(
+                new String[]{permission}, REQUEST_PERMISSION));
+    }
+
+    static boolean confirm(Activity activity, String title, String message) {
+        if (activity.isFinishing() || activity.isDestroyed()) return false;
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicBoolean approved = new AtomicBoolean(false);
+        activity.runOnUiThread(() -> new AlertDialog.Builder(activity)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton("执行", (dialog, which) -> {
+                    approved.set(true);
+                    latch.countDown();
+                })
+                .setNegativeButton("取消", (dialog, which) -> latch.countDown())
+                .setOnCancelListener(dialog -> latch.countDown())
+                .show());
+        try {
+            latch.await(60, TimeUnit.SECONDS);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+        }
+        return approved.get();
+    }
+
+    private boolean confirm(String title, String message) {
+        return confirm(activity, title, message);
+    }
+
+    static <T> T onUi(Activity activity, Callable<T> callable) throws Exception {
+        if (Looper.myLooper() == Looper.getMainLooper()) return callable.call();
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<T> result = new AtomicReference<>();
+        AtomicReference<Exception> error = new AtomicReference<>();
+        activity.runOnUiThread(() -> {
+            try {
+                result.set(callable.call());
+            } catch (Exception e) {
+                error.set(e);
+            } finally {
+                latch.countDown();
+            }
+        });
+        latch.await(30, TimeUnit.SECONDS);
+        if (error.get() != null) throw error.get();
+        return result.get();
+    }
+
+    private <T> T onUi(Callable<T> callable) throws Exception {
+        return onUi(activity, callable);
+    }
+
+    static ShellResult shell(String command, long timeoutMs) {
+        ShellResult result = new ShellResult();
+        Process process = null;
+        try {
+            process = new ProcessBuilder("sh", "-c", command)
+                    .redirectErrorStream(true)
+                    .start();
+            boolean finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
+            if (!finished) {
+                result.timedOut = true;
+                process.destroyForcibly();
+            }
+            result.output = readAll(process.getInputStream(), 20000);
+            result.exitCode = finished ? process.exitValue() : -1;
+        } catch (Throwable error) {
+            result.output = error.getClass().getSimpleName() + ": " + message(error);
+        } finally {
+            if (process != null) process.destroy();
+        }
+        return result;
+    }
+
+    static String readAll(InputStream stream, int limit) throws IOException {
+        if (stream == null) return "";
+        StringBuilder out = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream))) {
+            char[] buffer = new char[4096];
+            int count;
+            while ((count = reader.read(buffer)) >= 0) {
+                out.append(buffer, 0, count);
+                if (out.length() >= limit) break;
+            }
+        }
+        if (out.length() > limit) out.setLength(limit);
+        return out.toString().trim();
+    }
+
+    static Result shellResult(String summary, ShellResult result) {
+        if (result.exitCode == 0 && !result.timedOut) {
+            return ok(result.output.isEmpty() ? summary : result.output,
+                    safeJson("output", result.output, "exit_code", result.exitCode));
+        }
+        return err(summary + " 失败: " + result.output);
+    }
+
+    static Result ok(String summary, JSONObject data) {
+        Result result = new Result();
+        result.summary = summary;
+        result.content = data == null ? "{}" : data.toString();
+        return result;
+    }
+
+    static Result err(String message) {
+        Result result = new Result();
+        result.error = true;
+        result.summary = message;
+        try {
+            result.content = new JSONObject().put("error", message).toString();
+        } catch (Exception ignored) {
+            result.content = "{\"error\":\"unknown\"}";
+        }
+        return result;
+    }
+
+    static JSONObject safeJson(Object... pairs) {
+        JSONObject object = new JSONObject();
+        for (int i = 0; i + 1 < pairs.length; i += 2) {
+            try {
+                object.put(String.valueOf(pairs[i]), pairs[i + 1]);
+            } catch (Exception ignored) {
+            }
+        }
+        return object;
+    }
+
+    static String str(JSONObject object, String key, String fallback) {
+        if (object == null) return fallback;
+        String value = object.optString(key, fallback);
+        return value == null ? fallback : value;
+    }
+
+    static boolean bool(JSONObject object, String key, boolean fallback) {
+        return object == null ? fallback : object.optBoolean(key, fallback);
+    }
+
+    static JSONArray array(JSONObject object, String key) {
+        JSONArray array = object == null ? null : object.optJSONArray(key);
+        return array == null ? new JSONArray() : array;
+    }
+
+    private static JSONObject p(String type, String description) throws JSONException {
+        return new JSONObject().put("type", type).put("description", description);
+    }
+
+    private static JSONObject e(String description, String... values) throws JSONException {
+        JSONArray array = new JSONArray();
+        for (String value : values) array.put(value);
+        return new JSONObject().put("type", "string")
+                .put("description", description)
+                .put("enum", array);
+    }
+
+    private static JSONObject a(String description) throws JSONException {
+        return new JSONObject().put("type", "array")
+                .put("description", description)
+                .put("items", new JSONObject().put("type", "string"));
+    }
+
+    private static JSONObject tool(String name, String description,
+                                   String[] required, JSONObject properties) throws JSONException {
+        JSONObject function = new JSONObject()
+                .put("name", name)
+                .put("description", description);
+        JSONObject parameters = new JSONObject()
+                .put("type", "object")
+                .put("properties", properties);
+        if (required != null && required.length > 0) {
+            JSONArray array = new JSONArray();
+            for (String item : required) array.put(item);
+            parameters.put("required", array);
+        }
+        function.put("parameters", parameters);
+        return new JSONObject().put("type", "function").put("function", function);
+    }
+
+    private static int percent(int value, int max) {
+        return max <= 0 ? 0 : Math.round(value * 100f / max);
+    }
+
+    private static String ringerName(int mode) {
+        return mode == AudioManager.RINGER_MODE_SILENT ? "silent"
+                : mode == AudioManager.RINGER_MODE_VIBRATE ? "vibrate" : "normal";
+    }
+
+    private static String dndName(int filter) {
+        switch (filter) {
+            case NotificationManager.INTERRUPTION_FILTER_PRIORITY: return "priority";
+            case NotificationManager.INTERRUPTION_FILTER_NONE: return "none";
+            case NotificationManager.INTERRUPTION_FILTER_ALARMS: return "alarms";
+            default: return "all";
+        }
+    }
+
+    private static int dayValue(String day) {        switch (day.toLowerCase(Locale.ROOT)) {
+            case "mon": return java.util.Calendar.MONDAY;
+            case "tue": return java.util.Calendar.TUESDAY;
+            case "wed": return java.util.Calendar.WEDNESDAY;
+            case "thu": return java.util.Calendar.THURSDAY;
+            case "fri": return java.util.Calendar.FRIDAY;
+            case "sat": return java.util.Calendar.SATURDAY;
+            case "sun": return java.util.Calendar.SUNDAY;
+            default: return -1;
+        }
+    }
+
+    private static String message(Throwable error) {
+        return error.getMessage() == null ? "" : error.getMessage();
+    }
+}

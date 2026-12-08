@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cream">#FFFAF2</color>
+    <color name="cream_sheet">#FFFCF7</color>
+    <color name="surface">#FFFBF5</color>
+    <color name="white">#FFFFFFFF</color>
+
+    <color name="ink">#2B261C</color>
+    <color name="ink_soft">#4D4537</color>
+    <color name="muted">#94876F</color>
+    <color name="faint">#B5A88F</color>
+
+    <color name="line">#F1E3CE</color>
+    <color name="poster_pale">#DFC6A3</color>
+    <color name="accent">#D95F3D</color>
+
+
+    <color name="agent_user_bg">#FFF3E8</color>
+    <color name="agent_chip_bg">#FFF4E6</color>
+    <color name="agent_scrim">#552D271D</color>
+    <color name="agent_error_bg">#FCEDEA</color>
+    <color name="agent_error_text">#B4452F</color>
+    <color name="agent_ok">#5C7F4E</color>
+
+    <color name="macaron_rose">#E78A9B</color>
+    <color name="macaron_pistachio">#9CBF87</color>
+    <color name="macaron_lavender">#A799D4</color>
+    <color name="macaron_lemon">#DDB05E</color>
+    <color name="macaron_mint">#7CC0B1</color>
+    <color name="macaron_peach">#EA977B</color>
+    <color name="macaron_cloud">#B7B1A8</color>
+    <color name="macaron_sky">#8FB7D6</color>
+    <color name="macaron_rain">#739FC4</color>
+    <color name="macaron_snow">#AFA9D1</color>
+    <color name="macaron_storm">#9B88C7</color>
+
+    <color name="icon_background">#FFF3E2</color>
+</resources>

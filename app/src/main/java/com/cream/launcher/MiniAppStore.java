@@ -1,0 +1,407 @@
+package com.cream.launcher;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+
+/** Local data for the four small tools: to-do, calendar, diary and money. */
+public final class MiniAppStore {
+
+    private static final String PREFS = "mini_apps";
+    private static final String KEY_TODO = "todos";
+    private static final String KEY_CALENDAR = "calendar";
+    private static final String KEY_DIARY = "diary";
+    private static final String KEY_LEDGER = "ledger";
+    private static final Object LOCK = new Object();
+
+    private final SharedPreferences preferences;
+
+    public MiniAppStore(Context context) {
+        preferences = context.getApplicationContext()
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    public static String today() {
+        return LocalDate.now().toString();
+    }
+
+    public static final class Todo {
+        public final String id;
+        public String text;
+        public boolean done;
+        public final long created;
+
+        Todo(String id, String text, boolean done, long created) {
+            this.id = id;
+            this.text = text;
+            this.done = done;
+            this.created = created;
+        }
+
+        JSONObject toJson() {
+            JSONObject object = new JSONObject();
+            try {
+                object.put("id", id).put("text", text).put("done", done)
+                        .put("created", created);
+            } catch (Exception ignored) {
+            }
+            return object;
+        }
+    }
+
+    public static final class CalendarEvent {
+        public final String id;
+        public final String date;
+        public final String time;
+        public final String title;
+        public final String note;
+
+        CalendarEvent(String id, String date, String time, String title, String note) {
+            this.id = id;
+            this.date = date;
+            this.time = time == null ? "" : time;
+            this.title = title;
+            this.note = note == null ? "" : note;
+        }
+
+        JSONObject toJson() {
+            JSONObject object = new JSONObject();
+            try {
+                object.put("id", id).put("date", date).put("time", time)
+                        .put("title", title).put("note", note);
+            } catch (Exception ignored) {
+            }
+            return object;
+        }
+    }
+
+    public static final class DiaryEntry {
+        public final String id;
+        public final String date;
+        public final String title;
+        public final String body;
+        public final long created;
+
+        DiaryEntry(String id, String date, String title, String body, long created) {
+            this.id = id;
+            this.date = date;
+            this.title = title;
+            this.body = body;
+            this.created = created;
+        }
+
+        JSONObject toJson() {
+            JSONObject object = new JSONObject();
+            try {
+                object.put("id", id).put("date", date).put("title", title)
+                        .put("body", body).put("created", created);
+            } catch (Exception ignored) {
+            }
+            return object;
+        }
+    }
+
+    public static final class LedgerEntry {
+        public final String id;
+        public final String date;
+        public final String type;
+        public final String note;
+        public final double amount;
+        public final long created;
+
+        LedgerEntry(String id, String date, String type, String note,
+                    double amount, long created) {
+            this.id = id;
+            this.date = date;
+            this.type = type;
+            this.note = note == null || note.isEmpty() ? "—" : note;
+            this.amount = amount;
+            this.created = created;
+        }
+
+        JSONObject toJson() {
+            JSONObject object = new JSONObject();
+            try {
+                object.put("id", id).put("date", date).put("type", type)
+                        .put("note", note).put("amount", amount).put("created", created);
+            } catch (Exception ignored) {
+            }
+            return object;
+        }
+    }
+
+    public List<Todo> todos() {
+        synchronized (LOCK) {
+            List<Todo> items = new ArrayList<>();
+            JSONArray array = load(KEY_TODO);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject object = array.optJSONObject(i);
+                if (object == null) continue;
+                items.add(new Todo(object.optString("id"),
+                        object.optString("text"), object.optBoolean("done"),
+                        object.optLong("created")));
+            }
+            items.sort((a, b) -> Long.compare(b.created, a.created));
+            return items;
+        }
+    }
+
+    public Todo addTodo(String text) {
+        synchronized (LOCK) {
+            String clean = text == null ? "" : text.trim();
+            if (clean.isEmpty()) return null;
+            Todo todo = new Todo(UUID.randomUUID().toString(), clean, false,
+                    System.currentTimeMillis());
+            JSONArray array = load(KEY_TODO);
+            array.put(todo.toJson());
+            save(KEY_TODO, array);
+            return todo;
+        }
+    }
+
+    public Todo toggleTodo(String id) {
+        synchronized (LOCK) {
+            JSONArray array = load(KEY_TODO);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject object = array.optJSONObject(i);
+                if (object == null || !id.equals(object.optString("id"))) continue;
+                boolean done = !object.optBoolean("done");
+                try {
+                    object.put("done", done);
+                } catch (Exception ignored) {
+                }
+                save(KEY_TODO, array);
+                return new Todo(object.optString("id"), object.optString("text"),
+                        done, object.optLong("created"));
+            }
+            return null;
+        }
+    }
+
+    public boolean removeTodo(String id) {
+        synchronized (LOCK) {
+            JSONArray array = load(KEY_TODO);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject object = array.optJSONObject(i);
+                if (object != null && id.equals(object.optString("id"))) {
+                    array.remove(i);
+                    save(KEY_TODO, array);
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    public List<CalendarEvent> calendarEvents() {
+        synchronized (LOCK) {
+            List<CalendarEvent> items = new ArrayList<>();
+            JSONArray array = load(KEY_CALENDAR);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject object = array.optJSONObject(i);
+                if (object == null) continue;
+                items.add(new CalendarEvent(object.optString("id"),
+                        object.optString("date"), object.optString("time"),
+                        object.optString("title"), object.optString("note")));
+            }
+            items.sort(Comparator.comparing((CalendarEvent event) -> event.date)
+                    .thenComparing(event -> event.time)
+                    .thenComparing(event -> event.title,
+                            Comparator.nullsFirst(String::compareTo)));
+            return items;
+        }
+    }
+
+    public List<CalendarEvent> eventsOn(String date) {
+        List<CalendarEvent> items = new ArrayList<>();
+        for (CalendarEvent event : calendarEvents()) {
+            if (date == null || date.equals(event.date)) items.add(event);
+        }
+        return items;
+    }
+
+    public CalendarEvent addCalendarEvent(String date, String time, String title, String note) {
+        synchronized (LOCK) {
+            String cleanTitle = title == null ? "" : title.trim();
+            if (cleanTitle.isEmpty()) return null;
+            CalendarEvent event = new CalendarEvent(UUID.randomUUID().toString(),
+                    date == null || date.isEmpty() ? today() : date,
+                    time == null ? "" : time.trim(), cleanTitle,
+                    note == null ? "" : note.trim());
+            JSONArray array = load(KEY_CALENDAR);
+            array.put(event.toJson());
+            save(KEY_CALENDAR, array);
+            return event;
+        }
+    }
+
+    public boolean removeCalendarEvent(String id) {
+        synchronized (LOCK) {
+            JSONArray array = load(KEY_CALENDAR);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject object = array.optJSONObject(i);
+                if (object != null && id.equals(object.optString("id"))) {
+                    array.remove(i);
+                    save(KEY_CALENDAR, array);
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    public List<DiaryEntry> diary() {
+        synchronized (LOCK) {
+            List<DiaryEntry> items = new ArrayList<>();
+            JSONArray array = load(KEY_DIARY);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject object = array.optJSONObject(i);
+                if (object == null) continue;
+                items.add(new DiaryEntry(object.optString("id"),
+                        object.optString("date"), object.optString("title"),
+                        object.optString("body"), object.optLong("created")));
+            }
+            items.sort((a, b) -> {
+                int byDate = b.date.compareTo(a.date);
+                if (byDate != 0) return byDate;
+                return Long.compare(b.created, a.created);
+            });
+            return items;
+        }
+    }
+
+    public DiaryEntry addDiary(String date, String title, String body) {
+        synchronized (LOCK) {
+            String cleanBody = body == null ? "" : body.trim();
+            String cleanTitle = title == null ? "" : title.trim();
+            if (cleanTitle.isEmpty() && cleanBody.isEmpty()) return null;
+            if (cleanTitle.isEmpty()) {
+                int line = cleanBody.indexOf('\n');
+                cleanTitle = (line > 0 ? cleanBody.substring(0, line) : cleanBody).trim();
+                if (cleanTitle.length() > 40) cleanTitle = cleanTitle.substring(0, 40) + "…";
+            }
+            DiaryEntry entry = new DiaryEntry(UUID.randomUUID().toString(),
+                    date == null || date.isEmpty() ? today() : date,
+                    cleanTitle, cleanBody, System.currentTimeMillis());
+            JSONArray array = load(KEY_DIARY);
+            array.put(entry.toJson());
+            save(KEY_DIARY, array);
+            return entry;
+        }
+    }
+
+    public boolean removeDiary(String id) {
+        synchronized (LOCK) {
+            JSONArray array = load(KEY_DIARY);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject object = array.optJSONObject(i);
+                if (object != null && id.equals(object.optString("id"))) {
+                    array.remove(i);
+                    save(KEY_DIARY, array);
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    public List<LedgerEntry> ledger() {
+        synchronized (LOCK) {
+            List<LedgerEntry> items = new ArrayList<>();
+            JSONArray array = load(KEY_LEDGER);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject object = array.optJSONObject(i);
+                if (object == null) continue;
+                items.add(new LedgerEntry(object.optString("id"),
+                        object.optString("date"), object.optString("type"),
+                        object.optString("note"), object.optDouble("amount", 0),
+                        object.optLong("created")));
+            }
+            items.sort((a, b) -> {
+                int byDate = b.date.compareTo(a.date);
+                if (byDate != 0) return byDate;
+                return Long.compare(b.created, a.created);
+            });
+            return items;
+        }
+    }
+
+    public LedgerEntry addLedger(String date, String type, String note, double amount) {
+        synchronized (LOCK) {
+            if (amount <= 0 || Double.isNaN(amount) || Double.isInfinite(amount)) return null;
+            String cleanType = "income".equals(type) ? "income" : "expense";
+            LedgerEntry entry = new LedgerEntry(UUID.randomUUID().toString(),
+                    date == null || date.isEmpty() ? today() : date,
+                    cleanType, note, amount, System.currentTimeMillis());
+            JSONArray array = load(KEY_LEDGER);
+            array.put(entry.toJson());
+            save(KEY_LEDGER, array);
+            return entry;
+        }
+    }
+
+    public boolean removeLedger(String id) {
+        synchronized (LOCK) {
+            JSONArray array = load(KEY_LEDGER);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject object = array.optJSONObject(i);
+                if (object != null && id.equals(object.optString("id"))) {
+                    array.remove(i);
+                    save(KEY_LEDGER, array);
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    public double balance() {
+        double total = 0;
+        for (LedgerEntry entry : ledger()) {
+            total += "income".equals(entry.type) ? entry.amount : -entry.amount;
+        }
+        return total;
+    }
+
+    public double incomeTotal() {
+        double total = 0;
+        for (LedgerEntry entry : ledger()) {
+            if ("income".equals(entry.type)) total += entry.amount;
+        }
+        return total;
+    }
+
+    public double expenseTotal() {
+        double total = 0;
+        for (LedgerEntry entry : ledger()) {
+            if (!"income".equals(entry.type)) total += entry.amount;
+        }
+        return total;
+    }
+
+    public static String money(double amount) {
+        return String.format(Locale.US, "%.2f", amount);
+    }
+
+    private JSONArray load(String key) {
+        try {
+            return new JSONArray(preferences.getString(key, "[]"));
+        } catch (Exception ignored) {
+            return new JSONArray();
+        }
+    }
+
+    private void save(String key, JSONArray array) {
+        preferences.edit().putString(key, array.toString()).apply();
+    }
+}

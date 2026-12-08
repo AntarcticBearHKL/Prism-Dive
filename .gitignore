@@ -1,0 +1,29 @@
+# Gradle / Android build output
+.gradle/
+**/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Local machine config
+local.properties
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Signing / secrets
+*.jks
+*.keystore
+keystore.properties
+.env
+
+# Logs / crash dumps
+*.log
+hs_err_pid*
+*.hprof

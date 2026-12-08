@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nothing</string>
+    <string name="accessibility_service_label">Cream screen control</string>
+    <string name="accessibility_service_description">Lets the Cream agent read the current screen and tap, type, or scroll in other apps when you ask it to. The service only acts when a tool is called.</string>
+    <string name="clear_search">CLEAR</string>
+    <string name="close_search">CLOSE</string>
+    <string name="no_results">NO MATCHING APPS</string>
+    <string name="cannot_open">CAN\'T OPEN THIS APP</string>
+    <string name="back">BACK</string>
+    <string name="camera_missing">NO CAMERA APP</string>
+    <string name="camera_failed">COULD NOT READ THE PHOTO</string>
+    <string name="camera_permission">CAMERA PERMISSION NEEDED</string>
+
+    <!-- Desktop Agent. -->
+    <string name="agent_input_hint">ASK ANYTHING…</string>
+    <string name="agent_send">SEND</string>
+    <string name="agent_clear_chat">CLEAR ALL MESSAGES</string>
+    <string name="agent_clear_task">CLEAR TASK</string>
+    <string name="agent_clear_all_tasks">CLEAR ALL TASKS</string>
+    <string name="agent_clear_all_confirm">CLEAR ALL TASKS ON THIS DESKTOP?</string>
+    <string name="agent_clear_all_action">CLEAR</string>
+    <string name="agent_tools_label">TOOLS</string>
+    <string name="agent_chat">CHAT</string>
+    <string name="agent_tools_title">TOOLS</string>
+    <string name="agent_tools_count">%1$d</string>
+    <string name="agent_tools_params">PARAMS: %1$s</string>
+    <string name="agent_tools_no_params">PARAMS: NONE</string>
+
+    <string name="agent_settings_title">OpenCode Go</string>
+    <string name="agent_api_key_hint">PASTE OPENCODE GO API KEY</string>
+    <string name="agent_save">SAVE</string>
+    <string name="agent_cancel">CANCEL</string>
+    <string name="agent_saved">SAVED</string>
+
+    <string name="poster_input_hint">TYPE A LINE…</string>
+    <string name="poster_vertical_text">SILENCE</string>
+    <string name="poster_tasks_label">TASKS %1$02d</string>
+
+    <string name="agent_round">ROUND %1$d</string>
+    <string name="agent_process">PROCESS</string>
+    <string name="agent_process_steps">%1$d STEPS</string>
+    <string name="agent_request">MODEL REQUEST</string>
+    <string name="agent_thinking_label">THINKING</string>
+    <string name="agent_tool_call">TOOL CALL</string>
+    <string name="agent_tool_result">TOOL RESULT</string>
+    <string name="agent_original">RAW JSON</string>
+    <string name="agent_formatted">FORMATTED</string>
+    <string name="agent_you">YOU</string>
+    <string name="agent_reply">AGENT</string>
+    <string name="agent_error_prefix">FAILED: %1$s</string>
+    <string name="agent_tool_failed">FAILED</string>
+    <string name="agent_stopped_note">STOPPED</string>
+    <string name="agent_no_content">NO CONTENT</string>
+
+</resources>
