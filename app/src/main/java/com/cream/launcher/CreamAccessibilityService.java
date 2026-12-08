@@ -51,6 +51,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        AgentControlOverlay.attach(this);
     }
 
     @Override
@@ -61,6 +62,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
                 || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             eventRevision++;
         }
+        AgentControlOverlay.onAccessibilityEvent(event);
     }
 
     @Override
@@ -69,12 +71,14 @@ public final class CreamAccessibilityService extends AccessibilityService {
 
     @Override
     public boolean onUnbind(android.content.Intent intent) {
+        AgentControlOverlay.detach();
         if (instance == this) instance = null;
         return super.onUnbind(intent);
     }
 
     @Override
     public void onDestroy() {
+        AgentControlOverlay.detach();
         if (instance == this) instance = null;
         super.onDestroy();
     }
@@ -338,6 +342,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
     }
 
     public boolean tapElement(String eid, boolean longPress) {
+        AgentControlOverlay.suppress(3000L);
         Node node = node(eid);
         if (node == null) return false;
         if (!longPress) {
@@ -362,6 +367,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
 
     /** Returns null on success, or a short error message. */
     public String typeText(String eid, String text, boolean submit) {
+        AgentControlOverlay.suppress(3000L);
         Node node = node(eid);
         if (node == null || node.info == null) return "unknown element " + eid;
         if (!node.editable) return "element is not editable";
@@ -386,6 +392,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
     }
 
     public boolean scroll(String direction, String eid) {
+        AgentControlOverlay.suppress(3000L);
         String value = direction == null ? "" : direction.trim().toLowerCase(Locale.ROOT);
         Node node = eid == null || eid.isEmpty() ? null : node(eid);
         AccessibilityNodeInfo scrollable = node == null
@@ -418,6 +425,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
     }
 
     public boolean pressKey(String key) {
+        AgentControlOverlay.suppress(3000L);
         String value = key == null ? "" : key.trim().toLowerCase(Locale.ROOT);
         switch (value) {
             case "back": return performGlobalAction(GLOBAL_ACTION_BACK);
@@ -429,6 +437,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
     }
 
     public boolean tapPoint(int x, int y) {
+        AgentControlOverlay.suppress(3000L);
         int width = getResources().getDisplayMetrics().widthPixels;
         int height = getResources().getDisplayMetrics().heightPixels;
         return dispatchTap(clamp(x, 1000) * width / 1000f,
@@ -436,6 +445,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
     }
 
     public boolean swipePoint(int startX, int startY, int endX, int endY, long durationMs) {
+        AgentControlOverlay.suppress(3000L);
         int width = getResources().getDisplayMetrics().widthPixels;
         int height = getResources().getDisplayMetrics().heightPixels;
         return dispatchSwipe(

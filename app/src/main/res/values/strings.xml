@@ -53,4 +53,17 @@
     <string name="agent_stopped_note">STOPPED</string>
     <string name="agent_no_content">NO CONTENT</string>
 
+    <string name="agent_control_active">CREAM</string>
+    <string name="agent_control_format">CREAM · %1$s</string>
+    <string name="agent_control_stop">STOP</string>
+    <string name="agent_control_hint">CREAM 正在操作，点按停止</string>
+    <string name="agent_control_stopped">已停止，控制权已交还</string>
+    <string name="agent_control_working">正在操作</string>
+    <string name="agent_control_open">正在打开</string>
+    <string name="agent_control_tap">正在点击</string>
+    <string name="agent_control_long_press">正在长按</string>
+    <string name="agent_control_type">正在输入</string>
+    <string name="agent_control_scroll">正在滑动</string>
+    <string name="agent_control_key">正在切换界面</string>
+
 </resources>

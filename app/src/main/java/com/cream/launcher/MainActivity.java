@@ -4588,8 +4588,8 @@ public class MainActivity extends Activity implements LifecycleOwner {
 
         AgentTask task = new AgentTask(title, page, row, titleView, excerptView);
         task.controller = new AgentChatController(this, page, agentHost,
-                () -> removeTask(task), content -> updateTaskExcerpt(task, content),
-                this::persistThreads);
+                () -> removeTask(task), this::closeTask,
+                content -> updateTaskExcerpt(task, content), this::persistThreads);
         task.controller.setOnWorkStateChanged(
                 () -> mainHandler.post(this::refreshAgentState));
         page.findViewById(R.id.agent_back).setOnClickListener(view -> closeTask());

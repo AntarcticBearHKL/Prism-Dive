@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/agent_control_root"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:background="@drawable/agent_control_bg"
+    android:clickable="true"
+    android:elevation="8dp"
+    android:focusable="false"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="12dp"
+    android:paddingTop="5dp"
+    android:paddingEnd="6dp"
+    android:paddingBottom="5dp">
+
+    <View
+        android:id="@+id/agent_control_dot"
+        android:layout_width="7dp"
+        android:layout_height="7dp"
+        android:background="@drawable/agent_control_dot"
+        android:importantForAccessibility="no" />
+
+    <TextView
+        android:id="@+id/agent_control_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:fontFamily="sans-serif-medium"
+        android:letterSpacing="0.08"
+        android:singleLine="true"
+        android:text="@string/agent_control_active"
+        android:textColor="@color/ink"
+        android:textSize="11sp" />
+
+    <TextView
+        android:id="@+id/agent_control_stop"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:background="@drawable/agent_control_stop_bg"
+        android:fontFamily="sans-serif-medium"
+        android:letterSpacing="0.16"
+        android:paddingStart="10dp"
+        android:paddingTop="5dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="5dp"
+        android:singleLine="true"
+        android:text="@string/agent_control_stop"
+        android:textColor="@color/cream"
+        android:textSize="10sp" />
+</LinearLayout>

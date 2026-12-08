@@ -49,6 +49,23 @@
             android:text=""
             android:textColor="@color/ink_soft"
             android:textSize="9sp" />
+
+        <TextView
+            android:id="@+id/agent_stop"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="14dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center_vertical"
+            android:includeFontPadding="false"
+            android:letterSpacing="0.16"
+            android:minHeight="28dp"
+            android:text="@string/agent_control_stop"
+            android:textColor="@color/accent"
+            android:textSize="10sp"
+            android:visibility="gone" />
     </LinearLayout>
 
     <View

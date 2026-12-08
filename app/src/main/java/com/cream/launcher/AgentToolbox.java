@@ -421,6 +421,11 @@ public final class AgentToolbox {
         if ("uri".equals(type) || target.contains("://")) {
             Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(target));
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ResolveInfo resolved = activity.getPackageManager()
+                    .resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY);
+            if (resolved != null && resolved.activityInfo != null) {
+                AgentControlOverlay.expectPackage(resolved.activityInfo.packageName);
+            }
             activity.startActivity(intent);
             return ok("已打开 " + target, new JSONObject().put("target", target));
         }
@@ -435,6 +440,7 @@ public final class AgentToolbox {
         if (bool(args, "fresh", false)) {
             launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
         }
+        AgentControlOverlay.expectPackage(pkg);
         activity.startActivity(launch);
         return ok("已打开 " + pkg, new JSONObject().put("package", pkg));
     }

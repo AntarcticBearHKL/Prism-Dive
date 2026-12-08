@@ -155,6 +155,7 @@ public final class AgentChatController {
                     + "- 动作结果会直接带新的 elements；eid 只对当前快照有效，过期就重新 observe_screen。\n"
                     + "- 如果 observe_screen 报无障碍未开启，调用 open_accessibility_settings，让用户启用 Cream 的屏幕服务。\n"
                     + "- 需要看图时调用 capture_screenshot；图片会附在下一轮输入，不要连续截图。\n"
+                    + "- 截图或界面里出现「CREAM · … STOP」的小条是我们的控制提示，不是目标 App 的内容，忽略它。\n"
                     + "\n"
                     + "【回答与文本】\n"
                     + "- 只有在调用工具前，才可以用一句极短普通文本说明你要做什么。\n"
@@ -180,6 +181,7 @@ public final class AgentChatController {
     private final Map<String, View> surfaceViews = new HashMap<>();
     private final List<String> pendingSkippedCallIds = new java.util.ArrayList<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable controlStop = () -> mainHandler.post(this::stopRun);
     private final ExecutorService httpExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService toolExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService imageExecutor = Executors.newSingleThreadExecutor();
@@ -190,8 +192,10 @@ public final class AgentChatController {
     private final ScrollView scrollView;
     private final LinearLayout trace;
     private final TextView footer;
+    private final TextView stopButton;
     private final EditText input;
     private final Runnable onClear;
+    private final Runnable onClose;
     private final Consumer<String> onReply;
     private final Runnable onChanged;
     @Nullable
@@ -226,11 +230,12 @@ public final class AgentChatController {
     private boolean processExpanded;
 
     public AgentChatController(Activity activity, View layer, AgentHost host,
-                               Runnable onClear, Consumer<String> onReply,
-                               Runnable onChanged) {
+                               Runnable onClear, Runnable onClose,
+                               Consumer<String> onReply, Runnable onChanged) {
         this.activity = activity;
         this.host = host;
         this.onClear = onClear;
+        this.onClose = onClose;
         this.onReply = onReply;
         this.onChanged = onChanged;
         this.toolbox = new AgentToolbox(activity, host);
@@ -241,6 +246,7 @@ public final class AgentChatController {
         scrollView = layer.findViewById(R.id.agent_scroll);
         trace = layer.findViewById(R.id.agent_trace);
         footer = layer.findViewById(R.id.agent_footer);
+        stopButton = layer.findViewById(R.id.agent_stop);
         input = layer.findViewById(R.id.agent_input);
         TextView inputLabel = layer.findViewById(R.id.agent_input_label);
         TextView send = layer.findViewById(R.id.agent_send);
@@ -249,6 +255,10 @@ public final class AgentChatController {
         setupFooter();
         PressMotion.attach(back);
         PressMotion.attach(footer);
+        if (stopButton != null) {
+            stopButton.setOnClickListener(v -> stopRun());
+            PressMotion.attach(stopButton);
+        }
         PressMotion.attach(inputLabel);
         PressMotion.attach(send);
         inputLabel.setOnClickListener(v -> {
@@ -281,6 +291,12 @@ public final class AgentChatController {
         int start = builder.length();
         builder.append("TOOLS");
         builder.setSpan(footerSpan(() -> host.openToolsDirectory(),
+                        activity.getColor(R.color.ink_soft)), start, builder.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        builder.append("   /   ");
+        start = builder.length();
+        builder.append("END");
+        builder.setSpan(footerSpan(this::endConversation,
                         activity.getColor(R.color.ink_soft)), start, builder.length(),
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         builder.append("   /   ");
@@ -318,6 +334,7 @@ public final class AgentChatController {
     }
 
     private void resetConversationState() {
+        AgentControlOverlay.disarm(this);
         synchronized (messages) {
             while (messages.length() > 0) messages.remove(0);
             try {
@@ -911,6 +928,7 @@ public final class AgentChatController {
             runToolCalls(toolCalls, 0);
         } else {
             activeRun = false;
+            AgentControlOverlay.disarm(this);
             if (content.trim().isEmpty() && !hideFinal) {
                 addError(activity.getString(R.string.agent_no_content));
                 setState(STATE_ERROR);
@@ -931,6 +949,7 @@ public final class AgentChatController {
                 + "\n\nStopped after " + llmAttempt + " / " + MAX_LLM_ATTEMPTS
                 + " attempts.");
         activeRun = false;
+        AgentControlOverlay.disarm(this);
         setState(STATE_ERROR);
     }
 
@@ -1082,6 +1101,11 @@ public final class AgentChatController {
             return;
         }
 
+        if (AgentControlOverlay.isControlTool(name)) {
+            AgentControlOverlay.arm(this, controlStop,
+                    AgentControlOverlay.labelFor(activity, name));
+        }
+
         final int requestGeneration = generation;
         toolExecutor.execute(() -> {
             ToolResult result;
@@ -1101,6 +1125,9 @@ public final class AgentChatController {
                 appendToolMessage(id, finalResult.content);
                 if ("capture_screenshot".equals(name)) {
                     queueScreenImage(finalResult.content);
+                }
+                if (AgentControlOverlay.isControlTool(name)) {
+                    AgentControlOverlay.finishAction(this);
                 }
                 onDone.run();
             });
@@ -1161,6 +1188,7 @@ public final class AgentChatController {
             pendingToolName = name;
             waitingSurface = true;
             activeRun = false;
+            AgentControlOverlay.disarm(this);
             setState(STATE_WAITING);
             notifyChanged();
             // Do not append a tool result and do not call onDone: the turn is
@@ -1649,7 +1677,24 @@ public final class AgentChatController {
         return all;
     }
 
+    private void endConversation() {
+        stopRun();
+        if (pendingSurfaceId != null) {
+            AgentSurface pending = surfaceStore.get(pendingSurfaceId);
+            if (pending != null) {
+                surfaceStore.dismiss(pending, "conversation ended");
+                removeInlineSurface(pending.id);
+            }
+            pendingSurfaceId = null;
+            pendingCallId = null;
+            waitingSurface = false;
+            if (state == STATE_WAITING) setState(STATE_STOPPED);
+        }
+        if (onClose != null) onClose.run();
+    }
+
     private void stopRun() {
+        AgentControlOverlay.disarm(this);
         if (!activeRun && state != STATE_MODEL && state != STATE_TOOLS) {
             return;
         }
@@ -1671,9 +1716,15 @@ public final class AgentChatController {
     private void setState(int newState) {
         boolean wasWorking = isWorking();
         state = newState;
+        mainHandler.post(this::updateStopButton);
         if (wasWorking != isWorking() && onWorkStateChanged != null) {
             onWorkStateChanged.run();
         }
+    }
+
+    private void updateStopButton() {
+        if (stopButton == null) return;
+        stopButton.setVisibility(isWorking() ? View.VISIBLE : View.GONE);
     }
 
     private void addMessageCard(String title, String body, boolean user, boolean intoProcess) {

@@ -220,6 +220,7 @@ final class AgentUiToolbox {
         Thread.sleep(settleMs);
         CreamAccessibilityService.Snapshot after = service.callOnMain(
                 () -> service.snapshot(maxNodes), 6000);
+        AgentControlOverlay.notePackage(after.packageName);
         JSONObject data = snapshotJson(after);
         data.put("ok", ok);
         data.put("message", message);
