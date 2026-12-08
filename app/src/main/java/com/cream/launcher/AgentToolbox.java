@@ -298,11 +298,12 @@ public final class AgentToolbox {
                             .put("color", p("string", "#RRGGBB"))));
             tools.put(tool("lock_screen", "立即锁定屏幕（需设备管理员）。",
                     new String[]{}, new JSONObject()));
-            tools.put(tool("web_search", "用 DuckDuckGo 搜索网页，返回标题、URL 和摘要。",
+            tools.put(tool("web_search", "用 DuckDuckGo 搜索网页（失败自动切 Bing），返回标题、URL 和摘要。",
                     new String[]{"query"}, new JSONObject()
                             .put("query", p("string", "搜索词"))
                             .put("limit", p("integer", "1-10，默认 5"))));
-            tools.put(tool("fetch_webpage", "抓取网页正文并截断返回。",
+            tools.put(tool("fetch_webpage", "抓取网页正文/JSON 并截断返回；401/403 表示需要登录或 API Key，"
+                            + "404 表示页面不存在，不要反复猜 API 端点。",
                     new String[]{"url"}, new JSONObject()
                             .put("url", p("string", "http/https URL"))
                             .put("max_length", p("integer", "最大字符数，默认 2000"))));
@@ -1103,6 +1104,7 @@ public final class AgentToolbox {
         ShellResult result = shell(command, timeout);
         JSONObject data = new JSONObject()
                 .put("command", command)
+                .put("output", result.output)
                 .put("exit_code", result.exitCode)
                 .put("timed_out", result.timedOut);
         return result.exitCode == 0 && !result.timedOut

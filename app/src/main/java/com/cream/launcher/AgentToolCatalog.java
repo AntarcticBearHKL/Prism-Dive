@@ -147,7 +147,7 @@ public final class AgentToolCatalog {
 
         groups.add(new Group("NETWORK", Arrays.asList(
                 tool("web_search", "Web search",
-                        "Search DuckDuckGo; returns titles, URLs and snippets.",
+                        "Search DuckDuckGo with automatic Bing fallback; returns titles, URLs and snippets.",
                         "query, limit"),
                 tool("fetch_webpage", "Fetch webpage",
                         "Fetch the main page text and truncate it.",
