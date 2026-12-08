@@ -366,8 +366,11 @@ public final class AgentLifeToolbox {
             if (!full && body.length() > 400) {
                 body = body.substring(0, 400) + "…";
             }
+            org.json.JSONArray images = new org.json.JSONArray();
+            for (String image : entry.images) images.put(image);
             return new JSONObject().put("id", entry.id).put("date", entry.date)
-                    .put("title", entry.title).put("body", body);
+                    .put("title", entry.title).put("body", body)
+                    .put("images", images);
         } catch (Exception error) {
             return new JSONObject();
         }

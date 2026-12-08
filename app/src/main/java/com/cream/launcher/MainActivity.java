@@ -2346,6 +2346,10 @@ public class MainActivity extends Activity implements LifecycleOwner {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == DiaryImages.REQUEST) {
+            DiaryImages.handleResult(this, resultCode, data);
+            return;
+        }
         if (requestCode != REQUEST_CAPTURE_PHOTO) return;
         final File capture = pendingCaptureFile;
         pendingCaptureFile = null;
@@ -5342,7 +5346,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (miniAppOpen) closeMiniApp();
+        if (miniAppOpen && !DiaryImages.isPicking()) closeMiniApp();
         if (root != null && root.getProgress() > 0.01f) {
             // Leaving the launcher while the index is up: drop it now so the
             // system transition never carries a half-sheet with it.

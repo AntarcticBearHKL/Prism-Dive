@@ -119,21 +119,27 @@ public final class MiniAppStore {
         public final String date;
         public final String title;
         public final String body;
+        public final List<String> images;
         public final long created;
 
-        DiaryEntry(String id, String date, String title, String body, long created) {
+        DiaryEntry(String id, String date, String title, String body,
+                   List<String> images, long created) {
             this.id = id;
             this.date = date;
             this.title = title;
             this.body = body;
+            this.images = images == null ? new ArrayList<>() : new ArrayList<>(images);
             this.created = created;
         }
 
         JSONObject toJson() {
             JSONObject object = new JSONObject();
             try {
+                JSONArray imageArray = new JSONArray();
+                for (String image : images) imageArray.put(image);
                 object.put("id", id).put("date", date).put("title", title)
-                        .put("body", body).put("created", created);
+                        .put("body", body).put("images", imageArray)
+                        .put("created", created);
             } catch (Exception ignored) {
             }
             return object;
@@ -366,9 +372,17 @@ public final class MiniAppStore {
             for (int i = 0; i < array.length(); i++) {
                 JSONObject object = array.optJSONObject(i);
                 if (object == null) continue;
+                List<String> images = new ArrayList<>();
+                JSONArray imageArray = object.optJSONArray("images");
+                if (imageArray != null) {
+                    for (int j = 0; j < imageArray.length(); j++) {
+                        String path = imageArray.optString(j, "");
+                        if (!path.isEmpty()) images.add(path);
+                    }
+                }
                 items.add(new DiaryEntry(object.optString("id"),
                         object.optString("date"), object.optString("title"),
-                        object.optString("body"), object.optLong("created")));
+                        object.optString("body"), images, object.optLong("created")));
             }
             items.sort((a, b) -> {
                 int byDate = b.date.compareTo(a.date);
@@ -380,18 +394,25 @@ public final class MiniAppStore {
     }
 
     public DiaryEntry addDiary(String date, String title, String body) {
+        return addDiary(date, title, body, null);
+    }
+
+    public DiaryEntry addDiary(String date, String title, String body,
+                               List<String> images) {
         synchronized (LOCK) {
             String cleanBody = body == null ? "" : body.trim();
             String cleanTitle = title == null ? "" : title.trim();
-            if (cleanTitle.isEmpty() && cleanBody.isEmpty()) return null;
+            if (cleanTitle.isEmpty() && cleanBody.isEmpty()
+                    && (images == null || images.isEmpty())) return null;
             if (cleanTitle.isEmpty()) {
                 int line = cleanBody.indexOf('\n');
                 cleanTitle = (line > 0 ? cleanBody.substring(0, line) : cleanBody).trim();
                 if (cleanTitle.length() > 40) cleanTitle = cleanTitle.substring(0, 40) + "…";
+                if (cleanTitle.isEmpty()) cleanTitle = "IMAGE";
             }
             DiaryEntry entry = new DiaryEntry(UUID.randomUUID().toString(),
                     date == null || date.isEmpty() ? today() : date,
-                    cleanTitle, cleanBody, System.currentTimeMillis());
+                    cleanTitle, cleanBody, images, System.currentTimeMillis());
             JSONArray array = load(KEY_DIARY);
             array.put(entry.toJson());
             save(KEY_DIARY, array);

@@ -3,6 +3,8 @@ package com.cream.launcher;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.text.InputType;
@@ -17,6 +19,8 @@ import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -27,6 +31,7 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -821,6 +826,7 @@ public final class MiniApps {
 
     private static void buildDiary(Activity activity, LinearLayout content) {
         MiniAppStore store = new MiniAppStore(activity);
+        List<String> pendingImages = new ArrayList<>();
 
         ScrollView scroll = new ScrollView(activity);
         scroll.setClipToPadding(false);
@@ -840,7 +846,7 @@ public final class MiniApps {
         title.setSingleLine(true);
         content.addView(title, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        EditText body = edit(activity, "WRITE…", 14,
+        EditText body = edit(activity, "WRITE… 支持 Markdown", 14,
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                         | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         body.setGravity(Gravity.TOP | Gravity.START);
@@ -849,23 +855,75 @@ public final class MiniApps {
         body.setPadding(0, dp(activity, 4), 0, dp(activity, 4));
         content.addView(body, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        HorizontalScrollView previewScroll = new HorizontalScrollView(activity);
+        previewScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout preview = new LinearLayout(activity);
+        preview.setOrientation(LinearLayout.HORIZONTAL);
+        preview.setPadding(0, dp(activity, 4), 0, dp(activity, 4));
+        previewScroll.addView(preview, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        previewScroll.setVisibility(View.GONE);
+        content.addView(previewScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         LinearLayout saveRow = row(activity);
-        saveRow.setGravity(Gravity.END);
+        saveRow.setGravity(Gravity.CENTER_VERTICAL);
         saveRow.setPadding(0, dp(activity, 2), 0, dp(activity, 8));
+        TextView imageAction = action(activity, "IMAGE");
+        imageAction.setMinHeight(dp(activity, 32));
+        saveRow.addView(imageAction, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        View saveSpacer = new View(activity);
+        saveRow.addView(saveSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
         TextView save = action(activity, "SAVE");
+        save.setMinHeight(dp(activity, 32));
         saveRow.addView(save, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         content.addView(saveRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         Runnable[] reload = new Runnable[1];
+        Runnable[] updatePreview = new Runnable[1];
+        updatePreview[0] = () -> {
+            preview.removeAllViews();
+            if (pendingImages.isEmpty()) {
+                previewScroll.setVisibility(View.GONE);
+                return;
+            }
+            previewScroll.setVisibility(View.VISIBLE);
+            for (String path : new ArrayList<>(pendingImages)) {
+                ImageView image = new ImageView(activity);
+                Bitmap bitmap = decodeDiaryImage(path, dp(activity, 72), dp(activity, 72));
+                if (bitmap != null) image.setImageBitmap(bitmap);
+                image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                image.setContentDescription("移除图片");
+                image.setClickable(true);
+                image.setOnClickListener(view -> {
+                    pendingImages.remove(path);
+                    updatePreview[0].run();
+                });
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                        dp(activity, 72), dp(activity, 72));
+                params.rightMargin = dp(activity, 8);
+                preview.addView(image, params);
+            }
+        };
+        imageAction.setOnClickListener(view -> DiaryImages.pick(activity, paths -> {
+            if (paths == null || paths.isEmpty()) return;
+            pendingImages.addAll(paths);
+            updatePreview[0].run();
+        }));
+
         Runnable submit = () -> {
             String t = title.getText().toString().trim();
             String b = body.getText().toString().trim();
-            if (t.isEmpty() && b.isEmpty()) return;
-            store.addDiary(MiniAppStore.today(), t, b);
+            if (t.isEmpty() && b.isEmpty() && pendingImages.isEmpty()) return;
+            store.addDiary(MiniAppStore.today(), t, b, new ArrayList<>(pendingImages));
             title.setText("");
             body.setText("");
+            pendingImages.clear();
+            updatePreview[0].run();
             reload[0].run();
         };
         save.setOnClickListener(view -> submit.run());
@@ -877,6 +935,8 @@ public final class MiniApps {
                 addEmpty(activity, feed, "NO ENTRIES");
                 return;
             }
+            int bodyWidth = activity.getResources().getDisplayMetrics().widthPixels
+                    - dp(activity, 40);
             for (MiniAppStore.DiaryEntry entry : entries) {
                 LinearLayout item = new LinearLayout(activity);
                 item.setOrientation(LinearLayout.VERTICAL);
@@ -909,14 +969,28 @@ public final class MiniApps {
                 item.addView(titleView, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 if (!entry.body.isEmpty()) {
-                    TextView bodyView = label(activity, entry.body, 14,
-                            Typeface.create("sans-serif-light", Typeface.NORMAL),
-                            activity.getColor(R.color.ink_soft));
-                    bodyView.setLineSpacing(0, 1.25f);
-                    bodyView.setMaxLines(8);
-                    bodyView.setEllipsize(TextUtils.TruncateAt.END);
+                    TextView bodyView = new TextView(activity);
+                    bodyView.setTextSize(14);
+                    bodyView.setTextColor(activity.getColor(R.color.ink_soft));
+                    bodyView.setLineSpacing(0f, 1.25f);
+                    bodyView.setIncludeFontPadding(false);
+                    MarkdownRenderer.setMarkdown(bodyView, entry.body);
                     item.addView(bodyView, new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
+                }
+                for (String path : entry.images) {
+                    Bitmap bitmap = decodeDiaryImage(path, bodyWidth, dp(activity, 320));
+                    if (bitmap == null) continue;
+                    ImageView image = new ImageView(activity);
+                    image.setAdjustViewBounds(true);
+                    image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    image.setMaxHeight(dp(activity, 320));
+                    image.setImageBitmap(bitmap);
+                    image.setPadding(0, dp(activity, 8), 0, 0);
+                    item.addView(image, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
                 }
                 feed.addView(item, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -925,6 +999,50 @@ public final class MiniApps {
             }
         };
         reload[0].run();
+    }
+
+    private static Bitmap decodeDiaryImage(String path, int maxWidth, int maxHeight) {
+        if (path == null || path.isEmpty()) return null;
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(path, bounds);
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+        int sample = 1;
+        while (bounds.outWidth / (sample * 2) >= maxWidth
+                || bounds.outHeight / (sample * 2) >= maxHeight) {
+            sample *= 2;
+        }
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = sample;
+        Bitmap bitmap = BitmapFactory.decodeFile(path, options);
+        if (bitmap == null) return null;
+        try {
+            android.media.ExifInterface exif = new android.media.ExifInterface(path);
+            int orientation = exif.getAttributeInt(
+                    android.media.ExifInterface.TAG_ORIENTATION,
+                    android.media.ExifInterface.ORIENTATION_NORMAL);
+            if (orientation == android.media.ExifInterface.ORIENTATION_NORMAL) {
+                return bitmap;
+            }
+            android.graphics.Matrix matrix = new android.graphics.Matrix();
+            if (orientation == android.media.ExifInterface.ORIENTATION_ROTATE_90) {
+                matrix.postRotate(90);
+            } else if (orientation == android.media.ExifInterface.ORIENTATION_ROTATE_180) {
+                matrix.postRotate(180);
+            } else if (orientation == android.media.ExifInterface.ORIENTATION_ROTATE_270) {
+                matrix.postRotate(270);
+            } else if (orientation == android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL) {
+                matrix.postScale(-1f, 1f);
+            } else if (orientation == android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL) {
+                matrix.postScale(1f, -1f);
+            }
+            Bitmap rotated = Bitmap.createBitmap(bitmap, 0, 0,
+                    bitmap.getWidth(), bitmap.getHeight(), matrix, true);
+            if (rotated != bitmap) bitmap.recycle();
+            return rotated;
+        } catch (Exception ignored) {
+            return bitmap;
+        }
     }
 
     private static void buildLedger(Activity activity, LinearLayout content, Page page) {

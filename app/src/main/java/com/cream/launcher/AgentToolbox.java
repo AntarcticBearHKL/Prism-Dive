@@ -374,13 +374,14 @@ public final class AgentToolbox {
                             .put("until", p("string", "重复结束日期 YYYY-MM-DD，可选"))
                             .put("from", p("string", "查询起始日期 YYYY-MM-DD"))
                             .put("to", p("string", "查询结束日期 YYYY-MM-DD"))));
-            tools.put(tool("diary", "本地日记：查看、添加或删除。",
+            tools.put(tool("diary", "本地日记：查看、添加或删除；正文支持 Markdown。"
+                            + "图片附件由用户在日记页面选择添加。",
                     new String[]{"action"}, new JSONObject()
                             .put("action", e("操作", "list", "add", "remove"))
                             .put("id", p("string", "日记 id（remove 用）"))
                             .put("date", p("string", "YYYY-MM-DD；默认今天"))
                             .put("title", p("string", "标题"))
-                            .put("body", p("string", "正文"))));
+                            .put("body", p("string", "Markdown 正文"))));
             tools.put(tool("ledger", "本地复式账本：记账、查账、汇总资产/负债/收入/支出和三张表。"
                             + "底层复式，回答时只用普通人能懂的资产、负债、收入、支出、净资产。",
                     new String[]{"action"}, new JSONObject()

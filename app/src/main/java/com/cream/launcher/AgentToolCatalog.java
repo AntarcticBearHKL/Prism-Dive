@@ -213,7 +213,7 @@ public final class AgentToolCatalog {
                         "Local events with daily/weekly/monthly/yearly repeats; China holidays are built in.",
                         "action, id, date, time, title, note, repeat, until, from, to"),
                 tool("diary", "Diary",
-                        "Local diary: list, add or remove entries.",
+                        "Local diary with Markdown bodies and photo attachments.",
                         "action, id, date, title, body"),
                 tool("ledger", "Money",
                         "Double-entry local ledger; plain-language assets, liabilities, income, expenses and reports.",
