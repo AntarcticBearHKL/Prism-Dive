@@ -1,5 +1,15 @@
 package com.cream.launcher;
 
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.location.Address;
+import android.location.Geocoder;
+import android.location.Location;
+import android.location.LocationManager;
+import android.os.CancellationSignal;
+import android.util.Log;
+
 import androidx.annotation.Nullable;
 
 import org.json.JSONArray;
@@ -16,9 +26,16 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
-/** A tiny no-key weather reading: IP location, then Open-Meteo. */
+/** A tiny no-key weather reading from the device's own location, then Open-Meteo. */
 public final class WeatherClient {
+
+    private static final String TAG = "CreamWeather";
+    private static final long LOCATION_FRESH_MS = 15L * 60L * 1000L;
+    private static final long PROVIDER_TIMEOUT_MS = 6_000L;
 
     public static final class Hour {
         public final String time;
@@ -53,115 +70,138 @@ public final class WeatherClient {
         }
     }
 
-    private static final class Geo {
-        final double latitude;
-        final double longitude;
-        final String name;
-
-        Geo(double latitude, double longitude, String name) {
-            this.latitude = latitude;
-            this.longitude = longitude;
-            this.name = name == null ? "" : name;
-        }
-    }
-
     private WeatherClient() {
     }
 
     @Nullable
-    public static Weather fetch() {
-        Geo location = resolveLocation();
-        if (location != null) {
-            String url = "https://api.open-meteo.com/v1/forecast"
-                    + "?latitude=" + String.format(Locale.US, "%.4f", location.latitude)
-                    + "&longitude=" + String.format(Locale.US, "%.4f", location.longitude)
-                    + "&current=temperature_2m,weather_code"
-                    + "&hourly=temperature_2m,weather_code&forecast_days=2&timezone=auto";
-            JSONObject root = getJson(url);
-            JSONObject current = root == null ? null : root.optJSONObject("current");
-            if (current != null) {
-                double temperature = current.optDouble("temperature_2m", Double.NaN);
-                if (!Double.isNaN(temperature)) {
-                    int code = current.optInt("weather_code", -1);
-                    return new Weather(
-                            Math.round(temperature) + "°C",
-                            conditionFor(code),
-                            location.name,
-                            code,
-                            System.currentTimeMillis(),
-                            parseHours(root, current.optString("time", "")));
-                }
-            }
+    public static Weather fetch(Context context) {
+        Location location = deviceLocation(context);
+        if (location == null) {
+            Log.i(TAG, "no device location available");
+            return null;
         }
-        return fetchFromWttr();
+        String name = locationName(context, location);
+        Log.i(TAG, "device location " + location.getLatitude() + ","
+                + location.getLongitude() + " (" + name + ")");
+        return fetchForCoordinates(location.getLatitude(), location.getLongitude(), name);
     }
 
     @Nullable
-    private static Geo resolveLocation() {
-        JSONObject ipWho = getJson("https://ipwho.is/");
-        if (ipWho != null && ipWho.optBoolean("success", false)) {
-            double latitude = ipWho.optDouble("latitude", Double.NaN);
-            double longitude = ipWho.optDouble("longitude", Double.NaN);
-            if (valid(latitude, longitude)) {
-                return new Geo(latitude, longitude, label(ipWho.optString("city"),
-                        ipWho.optString("region"), ipWho.optString("country")));
-            }
+    private static Location deviceLocation(Context context) {
+        if (context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                != PackageManager.PERMISSION_GRANTED
+                && context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                != PackageManager.PERMISSION_GRANTED) {
+            return null;
+        }
+        LocationManager manager = (LocationManager) context.getSystemService(
+                Context.LOCATION_SERVICE);
+        if (manager == null) return null;
+
+        Location best = lastKnown(manager);
+        if (best != null
+                && System.currentTimeMillis() - best.getTime() <= LOCATION_FRESH_MS) {
+            return best;
         }
 
-        JSONObject ipApi = getJson("https://ipapi.co/json/");
-        if (ipApi != null && !ipApi.optBoolean("error", false)) {
-            double latitude = ipApi.optDouble("latitude", Double.NaN);
-            double longitude = ipApi.optDouble("longitude", Double.NaN);
-            if (valid(latitude, longitude)) {
-                return new Geo(latitude, longitude, label(ipApi.optString("city"),
-                        ipApi.optString("region"), ipApi.optString("country_name")));
+        for (String provider : new String[]{
+                LocationManager.FUSED_PROVIDER,
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.GPS_PROVIDER}) {
+            Location current = currentLocation(manager, provider);
+            if (current != null && (best == null || current.getTime() >= best.getTime())) {
+                best = current;
+            }
+            if (best != null
+                    && System.currentTimeMillis() - best.getTime() <= LOCATION_FRESH_MS) {
+                return best;
             }
         }
-
-        JSONObject ipInfo = getJson("https://ipinfo.io/json");
-        if (ipInfo != null) {
-            String[] loc = ipInfo.optString("loc", "").split(",");
-            if (loc.length == 2) {
-                try {
-                    double latitude = Double.parseDouble(loc[0]);
-                    double longitude = Double.parseDouble(loc[1]);
-                    if (valid(latitude, longitude)) {
-                        return new Geo(latitude, longitude, label(ipInfo.optString("city"),
-                                ipInfo.optString("region"), ipInfo.optString("country")));
-                    }
-                } catch (NumberFormatException ignored) {
-                    // Try the next provider.
-                }
-            }
-        }
-
-        JSONObject freeIp = getJson("https://freeipapi.com/api/json");
-        if (freeIp != null) {
-            double latitude = freeIp.optDouble("latitude", Double.NaN);
-            double longitude = freeIp.optDouble("longitude", Double.NaN);
-            if (valid(latitude, longitude)) {
-                return new Geo(latitude, longitude, label(freeIp.optString("cityName"),
-                        freeIp.optString("regionName"), freeIp.optString("countryName")));
-            }
-        }
-
-        JSONObject wttr = getJson("https://wttr.in/?format=j1");
-        JSONArray nearest = wttr == null ? null : wttr.optJSONArray("nearest_area");
-        JSONObject area = nearest == null ? null : nearest.optJSONObject(0);
-        if (area != null) {
-            double latitude = area.optDouble("latitude", Double.NaN);
-            double longitude = area.optDouble("longitude", Double.NaN);
-            if (valid(latitude, longitude)) {
-                return new Geo(latitude, longitude, areaName(area));
-            }
-        }
-        return null;
+        // A stale last-known fix is still the device's location, unlike an IP guess.
+        return best;
     }
 
-    private static String areaName(JSONObject area) {
-        JSONArray names = area.optJSONArray("areaName");
-        JSONObject first = names == null ? null : names.optJSONObject(0);
-        return first == null ? "" : first.optString("value", "").trim();
+    @Nullable
+    private static Location lastKnown(LocationManager manager) {
+        Location best = null;
+        for (String provider : new String[]{
+                LocationManager.FUSED_PROVIDER,
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.GPS_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER}) {
+            try {
+                Location candidate = manager.getLastKnownLocation(provider);
+                if (candidate != null && (best == null || candidate.getTime() > best.getTime())) {
+                    best = candidate;
+                }
+            } catch (Exception ignored) {
+                // The provider may be absent or not permitted for this app.
+            }
+        }
+        return best;
+    }
+
+    @Nullable
+    private static Location currentLocation(LocationManager manager, String provider) {
+        try {
+            if (!manager.isProviderEnabled(provider)) return null;
+        } catch (Exception ignored) {
+            return null;
+        }
+        CancellationSignal cancel = new CancellationSignal();
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<Location> result = new AtomicReference<>();
+        try {
+            manager.getCurrentLocation(provider, cancel, Runnable::run, location -> {
+                if (location != null) result.set(location);
+                latch.countDown();
+            });
+            latch.await(PROVIDER_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (Exception ignored) {
+            // Try the next provider.
+        } finally {
+            cancel.cancel();
+        }
+        return result.get();
+    }
+
+    private static String locationName(Context context, Location location) {
+        if (!Geocoder.isPresent()) return "";
+        try {
+            Geocoder geocoder = new Geocoder(context, Locale.getDefault());
+            List<Address> addresses = geocoder.getFromLocation(
+                    location.getLatitude(), location.getLongitude(), 1);
+            if (addresses != null && !addresses.isEmpty()) {
+                Address address = addresses.get(0);
+                return label(address.getLocality(), address.getSubAdminArea(),
+                        address.getAdminArea(), address.getCountryName());
+            }
+        } catch (Exception ignored) {
+            // A network geocoder can fail; the coordinates still drive the weather.
+        }
+        return "";
+    }
+
+    @Nullable
+    private static Weather fetchForCoordinates(double latitude, double longitude, String name) {
+        String url = "https://api.open-meteo.com/v1/forecast"
+                + "?latitude=" + String.format(Locale.US, "%.4f", latitude)
+                + "&longitude=" + String.format(Locale.US, "%.4f", longitude)
+                + "&current=temperature_2m,weather_code"
+                + "&hourly=temperature_2m,weather_code&forecast_days=2&timezone=auto";
+        JSONObject root = getJson(url);
+        JSONObject current = root == null ? null : root.optJSONObject("current");
+        if (current == null) return null;
+        double temperature = current.optDouble("temperature_2m", Double.NaN);
+        if (Double.isNaN(temperature)) return null;
+        int code = current.optInt("weather_code", -1);
+        return new Weather(
+                Math.round(temperature) + "°C",
+                conditionFor(code),
+                name,
+                code,
+                System.currentTimeMillis(),
+                parseHours(root, current.optString("time", "")));
     }
 
     private static String label(String... candidates) {
@@ -171,35 +211,6 @@ public final class WeatherClient {
             }
         }
         return "";
-    }
-
-    private static boolean valid(double latitude, double longitude) {
-        return !Double.isNaN(latitude) && !Double.isNaN(longitude)
-                && latitude >= -90 && latitude <= 90
-                && longitude >= -180 && longitude <= 180;
-    }
-
-    @Nullable
-    private static Weather fetchFromWttr() {
-        String body = request("https://wttr.in/?format=%t%7C%C%7C%l");
-        if (body == null || body.isEmpty() || body.startsWith("<")) return null;
-        String[] parts = body.split("\\|", 3);
-        if (parts.length < 2) return null;
-        String temperature = parts[0].trim();
-        String condition = parts[1].trim().toUpperCase(Locale.ROOT);
-        String location = parts.length > 2 ? parts[2].trim() : "";
-        if (temperature.isEmpty() || condition.isEmpty()) return null;
-        if (temperature.startsWith("+")) temperature = temperature.substring(1);
-        int code = codeForCondition(condition);
-        List<Hour> hours = new ArrayList<>();
-        hours.add(new Hour(
-                new SimpleDateFormat("HH:mm", Locale.getDefault())
-                        .format(new Date()),
-                temperature,
-                condition,
-                code));
-        return new Weather(temperature, condition, location, code,
-                System.currentTimeMillis(), hours);
     }
 
     private static List<Hour> parseHours(JSONObject root, String currentIso) {

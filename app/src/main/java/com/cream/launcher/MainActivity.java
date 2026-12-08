@@ -1,5 +1,6 @@
 package com.cream.launcher;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Notification;
@@ -126,6 +127,9 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private static final String PREF_WEATHER_CODE = "weather_code";
     private static final String PREF_WEATHER_TIME = "weather_time";
     private static final String PREF_WEATHER_HOURS = "weather_hours";
+    private static final String PREF_WEATHER_SOURCE = "weather_source";
+    private static final String WEATHER_SOURCE_DEVICE = "device";
+    private static final String PREF_LOCATION_ASKED = "location_asked";
     private static final long WEATHER_REFRESH_MS = 30L * 60L * 1000L;
     private static final String KEY_WALLPAPER_VERSION = "wallpaper_version";
     private static final int WALLPAPER_VERSION = 11;
@@ -138,6 +142,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private static final int USAGE_EVENT_LIMIT = 900;
     private static final long USAGE_RETENTION_MS = 14L * 24L * 60L * 60L * 1000L;
     private static final int REQUEST_CAMERA_PERMISSION = 6101;
+    private static final int REQUEST_LOCATION_PERMISSION = 6102;
     private static final int REQUEST_CAPTURE_PHOTO = 6102;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService appLoader = Executors.newSingleThreadExecutor();
@@ -421,6 +426,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         loadUsageStats();
         loadApps();
         mainHandler.post(clockRunnable);
+        purgeIpWeatherIfNeeded();
         loadCachedWeather();
         refreshWeatherIfStale();
         syncSystemWallpaperOnce();
@@ -2328,6 +2334,10 @@ public class MainActivity extends Activity implements LifecycleOwner {
     public void onRequestPermissionsResult(int requestCode, String[] permissions,
                                            int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_LOCATION_PERMISSION) {
+            if (hasLocationPermission()) refreshWeatherIfStale();
+            return;
+        }
         if (requestCode != REQUEST_CAMERA_PERMISSION) return;
         if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             View source = pendingPerceiveSource;
@@ -3049,6 +3059,20 @@ public class MainActivity extends Activity implements LifecycleOwner {
         refreshHomeFeed();
     }
 
+    /** Drops weather cached by the old IP lookup so the home never shows an IP guess. */
+    private void purgeIpWeatherIfNeeded() {
+        SharedPreferences preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        if (WEATHER_SOURCE_DEVICE.equals(preferences.getString(PREF_WEATHER_SOURCE, ""))) return;
+        preferences.edit()
+                .remove(PREF_WEATHER_TEMP)
+                .remove(PREF_WEATHER_LOCATION)
+                .remove(PREF_WEATHER_CONDITION)
+                .remove(PREF_WEATHER_CODE)
+                .remove(PREF_WEATHER_TIME)
+                .remove(PREF_WEATHER_HOURS)
+                .apply();
+    }
+
     private void loadCachedWeather() {
         SharedPreferences preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         String temperature = preferences.getString(PREF_WEATHER_TEMP, "--°C");
@@ -3262,16 +3286,22 @@ public class MainActivity extends Activity implements LifecycleOwner {
                 Math.round(Color.blue(base) * (1f - mix) + Color.blue(ink) * mix));
     }
 
-    /** Refreshes no more than twice an hour; keeps the last reading offline. */
+    /** Refreshes from the device location no more than twice an hour. */
     private void refreshWeatherIfStale() {
         if (weatherLoading) return;
+        if (!hasLocationPermission()) {
+            requestLocationPermissionOnce();
+            return;
+        }
         final SharedPreferences preferences =
                 getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         long last = preferences.getLong(PREF_WEATHER_TIME, 0L);
+        boolean deviceSourced = WEATHER_SOURCE_DEVICE.equals(
+                preferences.getString(PREF_WEATHER_SOURCE, ""));
         boolean missingColor = preferences.getInt(PREF_WEATHER_CODE, -1) < 0
                 && !preferences.getString(PREF_WEATHER_TEMP, "").isEmpty();
         boolean missingLocation = preferences.getString(PREF_WEATHER_LOCATION, "").isEmpty();
-        if (!missingColor && !missingLocation && last > 0L
+        if (deviceSourced && !missingColor && !missingLocation && last > 0L
                 && System.currentTimeMillis() - last < WEATHER_REFRESH_MS) {
             return;
         }
@@ -3279,12 +3309,13 @@ public class MainActivity extends Activity implements LifecycleOwner {
         weatherLoading = true;
         try {
             weatherLoader.execute(() -> {
-                WeatherClient.Weather weather = WeatherClient.fetch();
+                WeatherClient.Weather weather = WeatherClient.fetch(this);
                 if (weather != null) {
                     android.content.SharedPreferences.Editor editor = preferences.edit()
                             .putString(PREF_WEATHER_TEMP, weather.temperature)
                             .putString(PREF_WEATHER_CONDITION, weather.condition)
                             .putInt(PREF_WEATHER_CODE, weather.code)
+                            .putString(PREF_WEATHER_SOURCE, WEATHER_SOURCE_DEVICE)
                             .putLong(PREF_WEATHER_TIME, weather.fetchedAt);
                     if (!weather.location.isEmpty()) {
                         editor.putString(PREF_WEATHER_LOCATION, weather.location);
@@ -3303,6 +3334,22 @@ public class MainActivity extends Activity implements LifecycleOwner {
         } catch (RuntimeException error) {
             weatherLoading = false;
         }
+    }
+
+    private boolean hasLocationPermission() {
+        return checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestLocationPermissionOnce() {
+        SharedPreferences preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        if (preferences.getBoolean(PREF_LOCATION_ASKED, false)) return;
+        preferences.edit().putBoolean(PREF_LOCATION_ASKED, true).apply();
+        requestPermissions(new String[]{
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.ACCESS_FINE_LOCATION}, REQUEST_LOCATION_PERMISSION);
     }
 
     private void loadUsageStats() {
