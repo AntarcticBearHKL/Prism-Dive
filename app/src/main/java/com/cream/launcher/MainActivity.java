@@ -151,6 +151,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private final AtomicInteger persistGeneration = new AtomicInteger();
     @Nullable
     private AgentThreadStore threadStore;
+    private boolean threadsRestored;
     private final List<AppEntry> allApps = new ArrayList<>();
     private final List<AppEntry> currentResults = new ArrayList<>();
     private final List<String> favoriteApps = new ArrayList<>();
@@ -417,7 +418,6 @@ public class MainActivity extends Activity implements LifecycleOwner {
         setupNotifications();
         setupAgent();
         threadStore = new AgentThreadStore(this);
-        restoreThreads();
         setupTools();
         setupOverlay();
         registerPackageReceiver();
@@ -4783,11 +4783,24 @@ public class MainActivity extends Activity implements LifecycleOwner {
 
     private void restoreThreads() {
         if (threadStore == null) return;
-        JSONArray saved = threadStore.load();
-        if (saved == null || saved.length() == 0) return;
+        try {
+            appLoader.execute(() -> {
+                JSONArray saved = threadStore.load();
+                if (saved == null || saved.length() == 0) return;
+                mainHandler.post(() -> restoreThreadBatch(saved, 0));
+            });
+        } catch (RuntimeException ignored) {
+        }
+    }
 
-        for (int i = 0; i < saved.length(); i++) {
+    /** Creates restored agent pages in small slices so the home stays responsive. */
+    private void restoreThreadBatch(JSONArray saved, int index) {
+        if (isFinishing() || isDestroyed()) return;
+        long deadline = android.os.SystemClock.uptimeMillis() + 30L;
+        int i = index;
+        while (i < saved.length() && android.os.SystemClock.uptimeMillis() < deadline) {
             JSONObject entry = saved.optJSONObject(i);
+            i++;
             if (entry == null) continue;
             String title = entry.optString("title", "").trim();
             if (title.isEmpty()) title = "CHAT";
@@ -4805,7 +4818,12 @@ public class MainActivity extends Activity implements LifecycleOwner {
                 task.controller.restore(messages, entry.optString("session", ""));
             }
         }
-        if (!tasks.isEmpty()) refreshHomeFeed();
+        if (i < saved.length()) {
+            final int next = i;
+            mainHandler.post(() -> restoreThreadBatch(saved, next));
+        } else if (!tasks.isEmpty()) {
+            refreshHomeFeed();
+        }
     }
 
     private void persistThreads() {
@@ -5358,6 +5376,10 @@ public class MainActivity extends Activity implements LifecycleOwner {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             showSystemBars();
+            if (!threadsRestored) {
+                threadsRestored = true;
+                mainHandler.postDelayed(this::restoreThreads, 300L);
+            }
             if (pendingHomeEntrance) {
                 pendingHomeEntrance = false;
                 mainHandler.postDelayed(this::playHomeEntrance, 60L);
