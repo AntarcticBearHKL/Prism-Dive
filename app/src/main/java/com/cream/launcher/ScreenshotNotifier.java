@@ -17,7 +17,7 @@ final class ScreenshotNotifier {
     private ScreenshotNotifier() {
     }
 
-    static void notify(Context context, SystemScreenshotWatcher.Shot shot) {
+    static void notify(Context context, SystemScreenshotWatcher.Shot shot, boolean autoStarted) {
         if (shot == null || shot.path.isEmpty()) return;
         NotificationManager manager =
                 (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -47,15 +47,17 @@ final class ScreenshotNotifier {
                 ? new Notification.Builder(context, CHANNEL)
                 : new Notification.Builder(context);
         builder.setSmallIcon(R.drawable.ic_screenshot)
-                .setContentTitle("截图已捕获")
-                .setContentText("点一下，让 Agent 看看这张截图")
+                .setContentTitle(autoStarted ? "Agent 正在处理截图" : "截图已捕获")
+                .setContentText(autoStarted ? "点开查看处理进度" : "点一下，让 Agent 看看这张截图")
                 .setContentIntent(pending)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_MESSAGE)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setStyle(new Notification.BigTextStyle()
-                        .bigText("点一下，让 Agent 看看这张截图并决定下一步。"));
+                        .bigText(autoStarted
+                                ? "Agent 已经拿到这张截图并开始处理，点开查看进度。"
+                                : "点一下，让 Agent 看看这张截图并决定下一步。"));
         try {
             manager.notify(NOTIFICATION_ID, builder.build());
         } catch (SecurityException ignored) {

@@ -276,7 +276,10 @@ final class SystemScreenshotWatcher {
             }
             writeIndexLocked();
         }
-        if (notifyNew) ScreenshotNotifier.notify(context, shot);
+        if (notifyNew) {
+            boolean autoStarted = MainActivity.startScreenshotTaskInBackground(shot.path);
+            ScreenshotNotifier.notify(context, shot, autoStarted);
+        }
     }
 
     private void loadIndex() {

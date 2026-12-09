@@ -153,6 +153,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private final AtomicInteger persistGeneration = new AtomicInteger();
     @Nullable
     private AgentThreadStore threadStore;
+    private static java.lang.ref.WeakReference<MainActivity> currentActivity;
     private boolean threadsRestored;
     private final List<AppEntry> allApps = new ArrayList<>();
     private final List<AppEntry> currentResults = new ArrayList<>();
@@ -404,6 +405,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        currentActivity = new java.lang.ref.WeakReference<>(this);
         lifecycleRegistry.setCurrentState(Lifecycle.State.CREATED);
         setContentView(R.layout.activity_main);
         bindViews();
@@ -4725,17 +4727,38 @@ public class MainActivity extends Activity implements LifecycleOwner {
         }, 160L);
     }
 
-    private void createScreenshotTask(byte[] jpeg) {
-        String prompt = "用户刚截了一张图，图片已附上。先看图片，判断用户可能想做什么；"
-                + "不确定就用 ask_question 问用户。不要调用 capture_screenshot 重新截屏。";
+    static boolean startScreenshotTaskInBackground(String path) {
+        MainActivity activity = currentActivity == null ? null : currentActivity.get();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return false;
+        activity.mainHandler.post(() -> activity.createScreenshotTaskFromPath(path, false));
+        return true;
+    }
+
+    private void createScreenshotTaskFromPath(String path, boolean open) {
+        for (AgentTask task : tasks) {
+            if (path.equals(task.screenshotPath)) {
+                if (open) openTask(task);
+                return;
+            }
+        }
+        File file = new File(path);
+        if (!file.isFile()) return;
+        byte[] jpeg = screenshotJpeg(file);
+        if (jpeg == null) return;
+        String prompt = "用户刚截了一张图，图片已附上。先看图片，用 reply 简短说明你看到了什么、"
+                + "可能想做什么；本轮只使用 reply 或 ask_question，不要调用其他工具，"
+                + "不要直接操作其他 App，也不要重新截屏；不确定就用 ask_question 问用户下一步。";
         AgentTask task = addTaskShell("截图");
+        task.screenshotPath = path;
         tasks.add(task);
         task.controller.submitTextWithImage(prompt, jpeg);
         mainHandler.post(this::refreshHomeFeed);
         persistThreads();
-        mainHandler.postDelayed(() -> {
-            if (tasks.contains(task)) openTask(task);
-        }, 160L);
+        if (open) {
+            mainHandler.postDelayed(() -> {
+                if (tasks.contains(task)) openTask(task);
+            }, 160L);
+        }
     }
 
     private void requestNotificationPermissionOnce() {
@@ -4756,15 +4779,13 @@ public class MainActivity extends Activity implements LifecycleOwner {
         intent.removeExtra(ScreenshotNotifier.EXTRA_SCREENSHOT_PATH);
         File file = new File(path);
         if (!file.isFile()) return false;
-        byte[] jpeg = screenshotJpeg(file);
-        if (jpeg == null) return false;
         if (root != null && root.getProgress() > 0.01f) root.closeImmediately();
         if (composing) closeCompose();
         if (perceiving) closePerceive();
         if (toolsOpen) closeTools();
         if (miniAppOpen) closeMiniApp();
         if (openTask != null) closeTask();
-        createScreenshotTask(jpeg);
+        createScreenshotTaskFromPath(path, true);
         return true;
     }
 
@@ -5604,6 +5625,8 @@ public class MainActivity extends Activity implements LifecycleOwner {
 
     @Override
     protected void onDestroy() {
+        MainActivity current = currentActivity == null ? null : currentActivity.get();
+        if (current == this) currentActivity = null;
         mainHandler.removeCallbacks(appReloadRunnable);
         mainHandler.removeCallbacks(clockRunnable);
         mainHandler.removeCallbacks(homeEntranceRunnable);
@@ -5666,6 +5689,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         final TextView excerptView;
         String excerpt = "";
         String markdown = "";
+        String screenshotPath = "";
         JSONArray pendingMessages;
         String pendingSession = "";
         boolean messagesRestored;
