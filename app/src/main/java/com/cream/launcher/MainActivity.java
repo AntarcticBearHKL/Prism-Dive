@@ -4811,12 +4811,12 @@ public class MainActivity extends Activity implements LifecycleOwner {
             if (task.markdown.trim().isEmpty()) {
                 task.markdown = lastAssistantContent(entry.optJSONArray("messages"));
             }
-            tasks.add(task);
-
             JSONArray messages = entry.optJSONArray("messages");
             if (messages != null && messages.length() > 0) {
-                task.controller.restore(messages, entry.optString("session", ""));
+                task.pendingMessages = messages;
+                task.pendingSession = entry.optString("session", "");
             }
+            tasks.add(task);
         }
         if (i < saved.length()) {
             final int next = i;
@@ -4882,6 +4882,12 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private void openTask(AgentTask task) {
         if (task == null || task.controller == null || task == openTask) return;
         haltHomeRows();
+        if (!task.messagesRestored && task.pendingMessages != null) {
+            task.messagesRestored = true;
+            JSONArray messages = task.pendingMessages;
+            task.pendingMessages = null;
+            task.controller.restore(messages, task.pendingSession);
+        }
         if (openTask != null) openTask.page.setVisibility(View.GONE);
         openTask = task;
         registerTaskBackCallback();
@@ -5594,6 +5600,9 @@ public class MainActivity extends Activity implements LifecycleOwner {
         final TextView excerptView;
         String excerpt = "";
         String markdown = "";
+        JSONArray pendingMessages;
+        String pendingSession = "";
+        boolean messagesRestored;
         @Nullable
         AgentChatController controller;
 
