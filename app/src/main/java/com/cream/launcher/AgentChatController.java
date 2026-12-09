@@ -169,7 +169,7 @@ public final class AgentChatController {
                     + "- 操作其他 App 前先调用 observe_screen，拿 eid；优先 tap_element / type_text / scroll / press_key，坐标动作只在拿不到 eid 时用。\n"
                     + "- 动作结果会直接带新的 elements；eid 只对当前快照有效，过期就重新 observe_screen。\n"
                     + "- 如果 observe_screen 报无障碍未开启，调用 open_accessibility_settings，让用户启用 Cream 的屏幕服务。\n"
-                    + "- 需要看图时调用 capture_screenshot；图片会附在下一轮输入，不要连续截图。\n"
+                    + "- 需要看图时调用 capture_screenshot；这张截图会一直附在本轮后续输入里，直到拍下一张，所以不用连续截图。\n"
                     + "- 截图或界面里出现「CREAM · … STOP」的小条是我们的控制提示，不是目标 App 的内容，忽略它。\n"
                     + "\n"
                     + "【回答与文本】\n"
@@ -374,6 +374,7 @@ public final class AgentChatController {
         turnAnswerSurface = false;
         surfaceViews.clear();
         pendingSkippedCallIds.clear();
+        pendingScreenImage = null;
         generation++;
         resetProcessReference();
         setState(STATE_IDLE);
@@ -693,6 +694,7 @@ public final class AgentChatController {
 
     private void beginRun() {
         resetProcessReference();
+        pendingScreenImage = null;
         round = 0;
         stopRequested = false;
         activeRun = true;
@@ -734,6 +736,8 @@ public final class AgentChatController {
         // that, the base64 redaction and the display JSON off the UI thread.
         httpExecutor.execute(() -> {
             String bodyText = body.toString();
+            Log.i(TAG, "LLM request body " + bodyText.length()
+                    + " chars, image=" + bodyText.contains("\"image_url\""));
             String display = clip(prettyJson(redactImageData(bodyText)), UI_TEXT_LIMIT);
             mainHandler.post(() -> {
                 if (requestGeneration != generation || stopRequested) return;
@@ -806,6 +810,8 @@ public final class AgentChatController {
         }
         if (pendingScreenImage != null) {
             try {
+                Log.i(TAG, "attaching screenshot image to request (" 
+                        + pendingScreenImage.length() + " chars)");
                 JSONObject user = new JSONObject();
                 user.put("role", "user");
                 JSONArray content = new JSONArray();
@@ -901,9 +907,8 @@ public final class AgentChatController {
             handleLlmFailure("API 没有返回 message");
             return;
         }
-        // The screenshot was attached to the request that just answered.
-        pendingScreenImage = null;
-
+        // The screenshot stays attached for the rest of this turn so later
+        // rounds can still refer to it; a new screenshot replaces it.
         String content = optionalString(message, "content");
         String reasoning = optionalString(message, "reasoning_content");
         JSONArray toolCalls = message.optJSONArray("tool_calls");
@@ -943,6 +948,7 @@ public final class AgentChatController {
             runToolCalls(toolCalls, 0);
         } else {
             activeRun = false;
+            pendingScreenImage = null;
             AgentControlOverlay.disarm(this);
             if (content.trim().isEmpty() && !hideFinal) {
                 addError(activity.getString(R.string.agent_no_content));
@@ -1041,7 +1047,9 @@ public final class AgentChatController {
             if (bytes.length == 0) return;
             pendingScreenImage = "data:image/png;base64,"
                     + Base64.encodeToString(bytes, Base64.NO_WRAP);
-        } catch (Exception ignored) {
+            Log.i(TAG, "queued screenshot image (" + bytes.length + " bytes)");
+        } catch (Exception error) {
+            Log.w(TAG, "Unable to queue screenshot image", error);
             pendingScreenImage = null;
         }
     }

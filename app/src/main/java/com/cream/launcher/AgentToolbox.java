@@ -187,7 +187,7 @@ public final class AgentToolbox {
                     new String[]{}, new JSONObject()
                             .put("max_nodes", p("integer", "返回元素上限 40-240，默认 120"))));
             tools.put(tool("capture_screenshot",
-                    "把当前屏幕保存为 PNG，并附到下一轮模型输入做视觉定位。只在需要看图时调用，不要每步截图。",
+                    "把当前屏幕保存为 PNG，并附到本轮后续模型输入做视觉定位；新截图会替换旧截图。只在需要看图时调用，不要每步截图。",
                     new String[]{}, new JSONObject()));
             tools.put(tool("wait_for_text",
                     "等待屏幕出现指定文字或 contentDescription，返回匹配的 eid 和最新 UI 大纲。",

@@ -60,7 +60,7 @@ public final class AgentToolCatalog {
                         "Compact accessibility tree with element ids; call before tapping.",
                         "max_nodes"),
                 tool("capture_screenshot", "Screenshot",
-                        "Save the screen as a PNG for verification.",
+                        "Save the screen as a PNG and keep it attached for the rest of the turn.",
                         ""),
                 tool("wait_for_text", "Wait for text",
                         "Wait until text appears and return its element id.",
