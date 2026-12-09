@@ -169,7 +169,7 @@ final class SystemScreenshotWatcher {
         if (cursor == null) return;
         try {
             if (cursor.moveToFirst()) {
-                importRow(cursor);
+                importRow(cursor, false);
             }
         } finally {
             cursor.close();
@@ -184,7 +184,7 @@ final class SystemScreenshotWatcher {
             while (cursor.moveToNext() && ids.size() < 60) {
                 long id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID));
                 if (id > lastId) ids.add(id);
-                importRow(cursor);
+                importRow(cursor, true);
             }
             if (!ids.isEmpty()) {
                 long max = Collections.max(ids);
@@ -218,7 +218,7 @@ final class SystemScreenshotWatcher {
         }
     }
 
-    private void importRow(Cursor cursor) {
+    private void importRow(Cursor cursor, boolean notifyNew) {
         long id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID));
         if (id <= lastId && lastId >= 0L) return;
         if (!dir.exists() && !dir.mkdirs()) return;
@@ -259,12 +259,12 @@ final class SystemScreenshotWatcher {
         }
         long bytes = target.length() > 0 ? target.length() : size;
         addShot(new Shot(id, name, added * 1000L, target.getAbsolutePath(),
-                width, height, bytes, mime));
+                width, height, bytes, mime), notifyNew);
         lastId = Math.max(lastId, id);
         preferences.edit().putLong(KEY_LAST_ID, lastId).apply();
     }
 
-    private void addShot(Shot shot) {
+    private void addShot(Shot shot, boolean notifyNew) {
         synchronized (shots) {
             for (int i = shots.size() - 1; i >= 0; i--) {
                 if (shots.get(i).id == shot.id) shots.remove(i);
@@ -276,6 +276,7 @@ final class SystemScreenshotWatcher {
             }
             writeIndexLocked();
         }
+        if (notifyNew) ScreenshotNotifier.notify(context, shot);
     }
 
     private void loadIndex() {

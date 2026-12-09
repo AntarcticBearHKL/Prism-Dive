@@ -130,6 +130,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private static final String PREF_WEATHER_SOURCE = "weather_source";
     private static final String WEATHER_SOURCE_DEVICE = "device";
     private static final String PREF_LOCATION_ASKED = "location_asked";
+    private static final String PREF_NOTIFICATION_ASKED = "notification_asked";
     private static final long WEATHER_REFRESH_MS = 30L * 60L * 1000L;
     private static final String KEY_WALLPAPER_VERSION = "wallpaper_version";
     private static final int WALLPAPER_VERSION = 11;
@@ -143,6 +144,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private static final long USAGE_RETENTION_MS = 14L * 24L * 60L * 60L * 1000L;
     private static final int REQUEST_CAMERA_PERMISSION = 6101;
     private static final int REQUEST_LOCATION_PERMISSION = 6102;
+    private static final int REQUEST_NOTIFICATION_PERMISSION = 6103;
     private static final int REQUEST_CAPTURE_PHOTO = 6102;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService appLoader = Executors.newSingleThreadExecutor();
@@ -436,6 +438,8 @@ public class MainActivity extends Activity implements LifecycleOwner {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
         }
+        requestNotificationPermissionOnce();
+        handleScreenshotIntent(getIntent());
     }
 
     @Override
@@ -2330,6 +2334,9 @@ public class MainActivity extends Activity implements LifecycleOwner {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQUEST_LOCATION_PERMISSION) {
             if (hasLocationPermission()) refreshWeatherIfStale();
+            return;
+        }
+        if (requestCode == REQUEST_NOTIFICATION_PERMISSION) {
             return;
         }
         if (requestCode != REQUEST_CAMERA_PERMISSION) return;
@@ -4718,6 +4725,64 @@ public class MainActivity extends Activity implements LifecycleOwner {
         }, 160L);
     }
 
+    private void createScreenshotTask(byte[] jpeg) {
+        String prompt = "用户刚截了一张图，图片已附上。先看图片，判断用户可能想做什么；"
+                + "不确定就用 ask_question 问用户。不要调用 capture_screenshot 重新截屏。";
+        AgentTask task = addTaskShell("截图");
+        tasks.add(task);
+        task.controller.submitTextWithImage(prompt, jpeg);
+        mainHandler.post(this::refreshHomeFeed);
+        persistThreads();
+        mainHandler.postDelayed(() -> {
+            if (tasks.contains(task)) openTask(task);
+        }, 160L);
+    }
+
+    private void requestNotificationPermissionOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED) return;
+        SharedPreferences preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        if (preferences.getBoolean(PREF_NOTIFICATION_ASKED, false)) return;
+        preferences.edit().putBoolean(PREF_NOTIFICATION_ASKED, true).apply();
+        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                REQUEST_NOTIFICATION_PERMISSION);
+    }
+
+    private boolean handleScreenshotIntent(Intent intent) {
+        if (intent == null) return false;
+        String path = intent.getStringExtra(ScreenshotNotifier.EXTRA_SCREENSHOT_PATH);
+        if (path == null || path.isEmpty()) return false;
+        intent.removeExtra(ScreenshotNotifier.EXTRA_SCREENSHOT_PATH);
+        File file = new File(path);
+        if (!file.isFile()) return false;
+        byte[] jpeg = screenshotJpeg(file);
+        if (jpeg == null) return false;
+        if (root != null && root.getProgress() > 0.01f) root.closeImmediately();
+        if (composing) closeCompose();
+        if (perceiving) closePerceive();
+        if (toolsOpen) closeTools();
+        if (miniAppOpen) closeMiniApp();
+        if (openTask != null) closeTask();
+        createScreenshotTask(jpeg);
+        return true;
+    }
+
+    private byte[] screenshotJpeg(File file) {
+        Bitmap bitmap = null;
+        try {
+            bitmap = BitmapFactory.decodeFile(file.getAbsolutePath());
+            if (bitmap == null) return null;
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)) return null;
+            return output.toByteArray();
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (bitmap != null) bitmap.recycle();
+        }
+    }
+
     private AgentTask createTask(String text) {
         AgentTask task = addTaskShell(taskTitle(text));
         tasks.add(task);
@@ -5416,6 +5481,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (handleScreenshotIntent(intent)) return;
         if (miniAppOpen && isHomeIntent(intent)) {
             closeMiniApp();
             return;
