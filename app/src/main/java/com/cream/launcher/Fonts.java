@@ -16,8 +16,8 @@ public final class Fonts {
     public static void init(Context context) {
         if (regular != null && bold != null) return;
         Context app = context.getApplicationContext();
-        regular = ResourcesCompat.getFont(app, R.font.alibaba_health_regular);
-        bold = ResourcesCompat.getFont(app, R.font.alibaba_health_bold);
+        regular = ResourcesCompat.getFont(app, R.font.alibaba_puhuiti_regular);
+        bold = ResourcesCompat.getFont(app, R.font.alibaba_puhuiti_bold);
         if (regular == null) regular = Typeface.DEFAULT;
         if (bold == null) bold = Typeface.DEFAULT_BOLD;
     }

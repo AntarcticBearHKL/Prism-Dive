@@ -4,7 +4,7 @@
     android:id="@+id/action_label"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
-    android:fontFamily="@font/alibaba_health_bold"
+    android:fontFamily="@font/alibaba_puhuiti_bold"
     android:gravity="center_vertical|start"
     android:includeFontPadding="false"
     android:letterSpacing="-0.01"

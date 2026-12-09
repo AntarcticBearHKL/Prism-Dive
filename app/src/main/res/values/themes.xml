@@ -3,7 +3,7 @@
     <style name="Theme.CreamLauncher" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/cream</item>
         <item name="android:colorBackground">@color/cream</item>
-        <item name="android:fontFamily">@font/alibaba_health</item>
+        <item name="android:fontFamily">@font/alibaba_puhuiti</item>
         <item name="android:textViewStyle">@style/Widget.Cream.TextView</item>
         <item name="android:editTextStyle">@style/Widget.Cream.EditText</item>
         <item name="android:alertDialogTheme">@style/Theme.CreamLauncher.Dialog</item>
@@ -23,15 +23,15 @@
     </style>
 
     <style name="Widget.Cream.TextView" parent="@android:style/Widget.Material.TextView">
-        <item name="android:fontFamily">@font/alibaba_health</item>
+        <item name="android:fontFamily">@font/alibaba_puhuiti</item>
     </style>
 
     <style name="Widget.Cream.EditText" parent="@android:style/Widget.Material.EditText">
-        <item name="android:fontFamily">@font/alibaba_health</item>
+        <item name="android:fontFamily">@font/alibaba_puhuiti</item>
     </style>
 
     <style name="Theme.CreamLauncher.Dialog" parent="@android:style/Theme.Material.Light.Dialog.Alert">
-        <item name="android:fontFamily">@font/alibaba_health</item>
+        <item name="android:fontFamily">@font/alibaba_puhuiti</item>
         <item name="android:textViewStyle">@style/Widget.Cream.TextView</item>
         <item name="android:editTextStyle">@style/Widget.Cream.EditText</item>
         <item name="android:buttonStyle">@style/Widget.Cream.Button</item>
@@ -39,10 +39,10 @@
     </style>
 
     <style name="Widget.Cream.Button" parent="@android:style/Widget.Material.Button">
-        <item name="android:fontFamily">@font/alibaba_health</item>
+        <item name="android:fontFamily">@font/alibaba_puhuiti</item>
     </style>
 
     <style name="Widget.Cream.BorderlessButton" parent="@android:style/Widget.Material.Button.Borderless">
-        <item name="android:fontFamily">@font/alibaba_health</item>
+        <item name="android:fontFamily">@font/alibaba_puhuiti</item>
     </style>
 </resources>
