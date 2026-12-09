@@ -20,6 +20,9 @@ final class AgentUiToolbox {
         if ("open_accessibility_settings".equals(name)) {
             return openAccessibilitySettings(activity);
         }
+        if ("latest_screenshot".equals(name)) {
+            return latestSystemScreenshot(activity);
+        }
         CreamAccessibilityService service = CreamAccessibilityService.get();
         if (service == null) {
             return AgentToolbox.err("Accessibility service is not enabled. "
@@ -64,6 +67,34 @@ final class AgentUiToolbox {
         JSONObject data = snapshotJson(snapshot);
         return AgentToolbox.ok("Screen: " + snapshot.packageName
                 + " · " + snapshot.nodesTotal + " nodes", data);
+    }
+
+    private static AgentToolbox.Result latestSystemScreenshot(Activity activity) {
+        SystemScreenshotWatcher.Shot shot = SystemScreenshotWatcher.latest(activity);
+        if (shot == null) {
+            try {
+                Thread.sleep(500L);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            shot = SystemScreenshotWatcher.latest(activity);
+        }
+        if (shot == null) {
+            return AgentToolbox.err("还没有可用的系统截图。请先按系统截图键截一张，再让我读取。");
+        }
+        try {
+            JSONObject data = new JSONObject()
+                    .put("path", shot.path)
+                    .put("name", shot.name)
+                    .put("width", shot.width)
+                    .put("height", shot.height)
+                    .put("bytes", shot.bytes)
+                    .put("mime", shot.mime)
+                    .put("time", shot.time);
+            return AgentToolbox.ok("已读取系统截图 " + shot.name, data);
+        } catch (Exception error) {
+            return AgentToolbox.err("无法读取系统截图: " + error.getMessage());
+        }
     }
 
     private static AgentToolbox.Result captureScreenshot(Activity activity,

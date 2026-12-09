@@ -170,6 +170,7 @@ public final class AgentChatController {
                     + "- 动作结果会直接带新的 elements；eid 只对当前快照有效，过期就重新 observe_screen。\n"
                     + "- 如果 observe_screen 报无障碍未开启，调用 open_accessibility_settings，让用户启用 Cream 的屏幕服务。\n"
                     + "- 需要看图时调用 capture_screenshot；这张截图会一直附在本轮后续输入里，直到拍下一张，所以不用连续截图。\n"
+                    + "- 用户说“看我刚截的图 / 这张截图”时，用 latest_screenshot 读取手机最近一张系统截图，不要重新截屏。\n"
                     + "- 截图或界面里出现「CREAM · … STOP」的小条是我们的控制提示，不是目标 App 的内容，忽略它。\n"
                     + "\n"
                     + "【回答与文本】\n"
@@ -1045,7 +1046,12 @@ public final class AgentChatController {
             if (!file.isFile()) return;
             byte[] bytes = Files.readAllBytes(file.toPath());
             if (bytes.length == 0) return;
-            pendingScreenImage = "data:image/png;base64,"
+            String mime = json.optString("mime", "image/png");
+            if (!mime.startsWith("image/")) {
+                mime = bytes.length > 2 && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8
+                        ? "image/jpeg" : "image/png";
+            }
+            pendingScreenImage = "data:" + mime + ";base64,"
                     + Base64.encodeToString(bytes, Base64.NO_WRAP);
             Log.i(TAG, "queued screenshot image (" + bytes.length + " bytes)");
         } catch (Exception error) {
@@ -1146,7 +1152,7 @@ public final class AgentChatController {
                 addToolResultCard(name, finalResult.content,
                         finalResult.summary, finalResult.error);
                 appendToolMessage(id, finalResult.content);
-                if ("capture_screenshot".equals(name)) {
+                if ("capture_screenshot".equals(name) || "latest_screenshot".equals(name)) {
                     queueScreenImage(finalResult.content);
                 }
                 if (AgentControlOverlay.isControlTool(name)) {

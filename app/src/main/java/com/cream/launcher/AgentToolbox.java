@@ -105,6 +105,7 @@ public final class AgentToolbox {
                 case "permission_manage": return permissionList(args);
                 case "observe_screen":
                 case "capture_screenshot":
+                case "latest_screenshot":
                 case "wait_for_text":
                 case "open_accessibility_settings":
                 case "tap_element":
@@ -188,6 +189,10 @@ public final class AgentToolbox {
                             .put("max_nodes", p("integer", "返回元素上限 40-240，默认 120"))));
             tools.put(tool("capture_screenshot",
                     "把当前屏幕保存为 PNG，并附到本轮后续模型输入做视觉定位；新截图会替换旧截图。只在需要看图时调用，不要每步截图。",
+                    new String[]{}, new JSONObject()));
+            tools.put(tool("latest_screenshot",
+                    "读取手机最近一张系统截图（用户自己按截图键截的图）并附到本轮模型输入。"
+                            + "用户说“看我刚截的图/这张截图”时优先用它，不要用 capture_screenshot 重新截屏。",
                     new String[]{}, new JSONObject()));
             tools.put(tool("wait_for_text",
                     "等待屏幕出现指定文字或 contentDescription，返回匹配的 eid 和最新 UI 大纲。",
