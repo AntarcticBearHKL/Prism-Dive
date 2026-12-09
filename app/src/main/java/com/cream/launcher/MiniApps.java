@@ -105,8 +105,7 @@ public final class MiniApps {
         LinearLayout bar = row(activity);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(0, dp(activity, 16), 0, dp(activity, 12));
-        TextView back = label(activity, "BACK", 10, Typeface.create(
-                "sans-serif-medium", Typeface.NORMAL), activity.getColor(R.color.muted));
+        TextView back = label(activity, "BACK", 10, Fonts.bold(), activity.getColor(R.color.muted));
         back.setLetterSpacing(0.18f);
         back.setGravity(Gravity.CENTER_VERTICAL);
         back.setMinHeight(dp(activity, 28));
@@ -117,14 +116,12 @@ public final class MiniApps {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         View spacer = new View(activity);
         bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-        TextView title = label(activity, titleFor(app), 10, Typeface.create(
-                "sans-serif-medium", Typeface.NORMAL), activity.getColor(R.color.ink_soft));
+        TextView title = label(activity, titleFor(app), 10, Fonts.bold(), activity.getColor(R.color.ink_soft));
         title.setLetterSpacing(0.16f);
         title.setGravity(Gravity.END);
         bar.addView(title, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView home = label(activity, "HOME", 10, Typeface.create(
-                "sans-serif-medium", Typeface.NORMAL), activity.getColor(R.color.accent));
+        TextView home = label(activity, "HOME", 10, Fonts.bold(), activity.getColor(R.color.accent));
         home.setLetterSpacing(0.16f);
         home.setGravity(Gravity.CENTER_VERTICAL);
         home.setMinHeight(dp(activity, 28));
@@ -181,8 +178,7 @@ public final class MiniApps {
         LinearLayout bar = row(activity);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(0, dp(activity, 16), 0, dp(activity, 12));
-        TextView back = label(activity, "BACK", 10, Typeface.create(
-                "sans-serif-medium", Typeface.NORMAL), activity.getColor(R.color.muted));
+        TextView back = label(activity, "BACK", 10, Fonts.bold(), activity.getColor(R.color.muted));
         back.setLetterSpacing(0.18f);
         back.setGravity(Gravity.CENTER_VERTICAL);
         back.setClickable(true);
@@ -192,8 +188,7 @@ public final class MiniApps {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         View spacer = new View(activity);
         bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-        TextView title = label(activity, "AGENT TRACE", 10, Typeface.create(
-                "sans-serif-medium", Typeface.NORMAL), activity.getColor(R.color.ink_soft));
+        TextView title = label(activity, "AGENT TRACE", 10, Fonts.bold(), activity.getColor(R.color.ink_soft));
         title.setLetterSpacing(0.16f);
         title.setGravity(Gravity.END);
         bar.addView(title, new LinearLayout.LayoutParams(
@@ -222,7 +217,7 @@ public final class MiniApps {
             String text = entry.title == null || entry.title.trim().isEmpty()
                     ? "CHAT" : entry.title.trim();
             TextView row = label(activity, text, 18,
-                    Typeface.create("sans-serif-light", Typeface.NORMAL),
+                    Fonts.regular(),
                     activity.getColor(R.color.ink));
             row.setMaxLines(1);
             row.setEllipsize(TextUtils.TruncateAt.END);
@@ -249,8 +244,7 @@ public final class MiniApps {
         LinearLayout bar = row(activity);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(0, dp(activity, 16), 0, dp(activity, 12));
-        TextView back = label(activity, "BACK", 10, Typeface.create(
-                "sans-serif-medium", Typeface.NORMAL), activity.getColor(R.color.muted));
+        TextView back = label(activity, "BACK", 10, Fonts.bold(), activity.getColor(R.color.muted));
         back.setLetterSpacing(0.18f);
         back.setGravity(Gravity.CENTER_VERTICAL);
         back.setMinHeight(dp(activity, 28));
@@ -261,8 +255,7 @@ public final class MiniApps {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         View spacer = new View(activity);
         bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-        TextView title = label(activity, "REPORT LOG", 10, Typeface.create(
-                "sans-serif-medium", Typeface.NORMAL), activity.getColor(R.color.ink_soft));
+        TextView title = label(activity, "REPORT LOG", 10, Fonts.bold(), activity.getColor(R.color.ink_soft));
         title.setLetterSpacing(0.16f);
         title.setGravity(Gravity.END);
         bar.addView(title, new LinearLayout.LayoutParams(
@@ -300,13 +293,11 @@ public final class MiniApps {
 
             LinearLayout meta = row(activity);
             meta.setGravity(Gravity.CENTER_VERTICAL);
-            TextView type = label(activity, entry.type, 9, Typeface.create(
-                    "sans-serif-medium", Typeface.NORMAL), activity.getColor(R.color.accent));
+            TextView type = label(activity, entry.type, 9, Fonts.bold(), activity.getColor(R.color.accent));
             type.setLetterSpacing(0.14f);
             meta.addView(type);
             if (!entry.status.isEmpty()) {
-                TextView status = label(activity, entry.status, 9, Typeface.create(
-                        "sans-serif-medium", Typeface.NORMAL),
+                TextView status = label(activity, entry.status, 9, Fonts.bold(),
                         activity.getColor("WAITING".equals(entry.status)
                                 ? R.color.accent : R.color.muted));
                 status.setLetterSpacing(0.12f);
@@ -315,21 +306,18 @@ public final class MiniApps {
             }
             View spacer2 = new View(activity);
             meta.addView(spacer2, new LinearLayout.LayoutParams(0, 1, 1f));
-            TextView time = label(activity, recordTime(entry.time), 9, Typeface.create(
-                    "sans-serif-medium", Typeface.NORMAL), activity.getColor(R.color.muted));
+            TextView time = label(activity, recordTime(entry.time), 9, Fonts.bold(), activity.getColor(R.color.muted));
             time.setLetterSpacing(0.06f);
             meta.addView(time);
             item.addView(meta);
 
-            TextView headline = label(activity, entry.title, 16, Typeface.create(
-                    "sans-serif-light", Typeface.NORMAL), activity.getColor(R.color.ink));
+            TextView headline = label(activity, entry.title, 16, Fonts.regular(), activity.getColor(R.color.ink));
             headline.setMaxLines(2);
             headline.setEllipsize(TextUtils.TruncateAt.END);
             headline.setPadding(0, dp(activity, 5), 0, 0);
             item.addView(headline);
             if (!entry.subtitle.isEmpty()) {
-                TextView subtitle = label(activity, entry.subtitle, 11, Typeface.create(
-                        "sans-serif-light", Typeface.NORMAL), activity.getColor(R.color.ink_soft));
+                TextView subtitle = label(activity, entry.subtitle, 11, Fonts.regular(), activity.getColor(R.color.ink_soft));
                 subtitle.setMaxLines(3);
                 subtitle.setEllipsize(TextUtils.TruncateAt.END);
                 subtitle.setLineSpacing(0f, 1.3f);
@@ -419,13 +407,13 @@ public final class MiniApps {
                 item.setGravity(Gravity.CENTER_VERTICAL);
                 item.setPadding(0, dp(activity, 9), 0, dp(activity, 9));
                 TextView mark = label(activity, todo.done ? "●" : "○", 19,
-                        Typeface.create("sans-serif", Typeface.NORMAL),
+                        Fonts.regular(),
                         activity.getColor(R.color.accent));
                 mark.setGravity(Gravity.CENTER);
                 item.addView(mark, new LinearLayout.LayoutParams(dp(activity, 28),
                         ViewGroup.LayoutParams.WRAP_CONTENT));
                 TextView text = label(activity, todo.text, 18,
-                        Typeface.create("sans-serif-light", Typeface.NORMAL),
+                        Fonts.regular(),
                         activity.getColor(todo.done ? R.color.muted : R.color.ink));
                 text.setMaxLines(2);
                 text.setEllipsize(TextUtils.TruncateAt.END);
@@ -434,7 +422,7 @@ public final class MiniApps {
                 item.addView(text, new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 TextView delete = label(activity, "×", 20,
-                        Typeface.create("sans-serif-light", Typeface.NORMAL),
+                        Fonts.regular(),
                         activity.getColor(R.color.muted));
                 delete.setGravity(Gravity.CENTER);
                 delete.setClickable(true);
@@ -472,7 +460,7 @@ public final class MiniApps {
         monthBar.setGravity(Gravity.CENTER_VERTICAL);
         monthBar.setPadding(0, dp(activity, 8), 0, dp(activity, 2));
         TextView previous = label(activity, "‹", 24,
-                Typeface.create("sans-serif-light", Typeface.NORMAL),
+                Fonts.regular(),
                 activity.getColor(R.color.accent));
         previous.setGravity(Gravity.CENTER);
         previous.setClickable(true);
@@ -485,13 +473,13 @@ public final class MiniApps {
         monthBar.addView(previous, new LinearLayout.LayoutParams(dp(activity, 34),
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView monthLabel = label(activity, "", 15,
-                Typeface.create("sans-serif-black", Typeface.NORMAL),
+                Fonts.bold(),
                 activity.getColor(R.color.ink));
         monthLabel.setGravity(Gravity.CENTER);
         monthBar.addView(monthLabel, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView next = label(activity, "›", 24,
-                Typeface.create("sans-serif-light", Typeface.NORMAL),
+                Fonts.regular(),
                 activity.getColor(R.color.accent));
         next.setGravity(Gravity.CENTER);
         next.setClickable(true);
@@ -510,7 +498,7 @@ public final class MiniApps {
         String[] names = {"M", "T", "W", "T", "F", "S", "S"};
         for (String name : names) {
             TextView day = label(activity, name, 9,
-                    Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                    Fonts.bold(),
                     activity.getColor(R.color.muted));
             day.setGravity(Gravity.CENTER);
             day.setLetterSpacing(0.12f);
@@ -526,7 +514,7 @@ public final class MiniApps {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView holidaysView = label(activity, "", 9,
-                Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                Fonts.bold(),
                 activity.getColor(R.color.ink_soft));
         holidaysView.setLetterSpacing(0.04f);
         holidaysView.setLineSpacing(0f, 1.35f);
@@ -538,7 +526,7 @@ public final class MiniApps {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView eventsLabel = label(activity, "EVENTS", 9,
-                Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                Fonts.bold(),
                 activity.getColor(R.color.muted));
         eventsLabel.setLetterSpacing(0.18f);
         eventsLabel.setPadding(0, dp(activity, 8), 0, dp(activity, 2));
@@ -676,7 +664,7 @@ public final class MiniApps {
                 for (int c = 0; c < 7; c++) {
                     int number = r * 7 + c - leading + 1;
                     TextView cell = label(activity, "", 12,
-                            Typeface.create("sans-serif-light", Typeface.NORMAL),
+                            Fonts.regular(),
                             activity.getColor(R.color.ink));
                     cell.setGravity(Gravity.CENTER);
                     cell.setMinHeight(dp(activity, 33));
@@ -704,8 +692,7 @@ public final class MiniApps {
                         boolean isSelected = date.equals(selected[0]);
                         if (isSelected) {
                             cell.setTextColor(activity.getColor(R.color.accent));
-                            cell.setTypeface(Typeface.create("sans-serif-black",
-                                    Typeface.NORMAL));
+                            cell.setTypeface(Fonts.bold());
                         } else if (holiday != null && holiday.holiday) {
                             cell.setTextColor(activity.getColor(R.color.accent));
                         } else if (hasEvents) {
@@ -736,7 +723,7 @@ public final class MiniApps {
                 item.setGravity(Gravity.CENTER_VERTICAL);
                 item.setPadding(0, dp(activity, 8), 0, dp(activity, 8));
                 TextView when = label(activity, holiday.holiday ? "休" : "班",
-                        10, Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                        10, Fonts.bold(),
                         activity.getColor(holiday.holiday ? R.color.accent : R.color.muted));
                 when.setGravity(Gravity.CENTER_VERTICAL);
                 item.addView(when, new LinearLayout.LayoutParams(dp(activity, 46),
@@ -744,7 +731,7 @@ public final class MiniApps {
                 LinearLayout body = new LinearLayout(activity);
                 body.setOrientation(LinearLayout.VERTICAL);
                 TextView text = label(activity, holiday.name, 15,
-                        Typeface.create("sans-serif-light", Typeface.NORMAL),
+                        Fonts.regular(),
                         activity.getColor(R.color.ink));
                 text.setMaxLines(2);
                 text.setEllipsize(TextUtils.TruncateAt.END);
@@ -753,7 +740,7 @@ public final class MiniApps {
                         ? "法定假期"
                         : "调休上班" + (holiday.target.isEmpty() ? "" : " · " + holiday.target);
                 TextView meta = label(activity, metaText, 9,
-                        Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                        Fonts.bold(),
                         activity.getColor(R.color.muted));
                 meta.setPadding(0, dp(activity, 2), 0, 0);
                 body.addView(meta);
@@ -774,7 +761,7 @@ public final class MiniApps {
                 item.setGravity(Gravity.CENTER_VERTICAL);
                 item.setPadding(0, dp(activity, 8), 0, dp(activity, 8));
                 TextView when = label(activity, event.time.isEmpty() ? "—" : event.time,
-                        10, Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                        10, Fonts.bold(),
                         activity.getColor(R.color.accent));
                 when.setGravity(Gravity.CENTER_VERTICAL);
                 item.addView(when, new LinearLayout.LayoutParams(dp(activity, 46),
@@ -782,7 +769,7 @@ public final class MiniApps {
                 LinearLayout body = new LinearLayout(activity);
                 body.setOrientation(LinearLayout.VERTICAL);
                 TextView text = label(activity, event.title, 15,
-                        Typeface.create("sans-serif-light", Typeface.NORMAL),
+                        Fonts.regular(),
                         activity.getColor(R.color.ink));
                 text.setMaxLines(2);
                 text.setEllipsize(TextUtils.TruncateAt.END);
@@ -795,7 +782,7 @@ public final class MiniApps {
                         metaText.append(" · 自 ").append(event.date);
                     }
                     TextView meta = label(activity, metaText.toString(), 9,
-                            Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                            Fonts.bold(),
                             activity.getColor(R.color.muted));
                     meta.setPadding(0, dp(activity, 2), 0, 0);
                     body.addView(meta);
@@ -803,7 +790,7 @@ public final class MiniApps {
                 item.addView(body, new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 TextView delete = label(activity, "×", 18,
-                        Typeface.create("sans-serif-light", Typeface.NORMAL),
+                        Fonts.regular(),
                         activity.getColor(R.color.muted));
                 delete.setGravity(Gravity.CENTER);
                 delete.setClickable(true);
@@ -944,13 +931,13 @@ public final class MiniApps {
                 LinearLayout header = row(activity);
                 header.setGravity(Gravity.CENTER_VERTICAL);
                 TextView date = label(activity, prettyDate(entry.date), 9,
-                        Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                        Fonts.bold(),
                         activity.getColor(R.color.accent));
                 date.setLetterSpacing(0.14f);
                 header.addView(date, new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 TextView delete = label(activity, "×", 18,
-                        Typeface.create("sans-serif-light", Typeface.NORMAL),
+                        Fonts.regular(),
                         activity.getColor(R.color.muted));
                 delete.setGravity(Gravity.CENTER);
                 delete.setClickable(true);
@@ -963,7 +950,7 @@ public final class MiniApps {
                 item.addView(header, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 TextView titleView = label(activity, entry.title, 20,
-                        Typeface.create("sans-serif-black", Typeface.NORMAL),
+                        Fonts.bold(),
                         activity.getColor(R.color.ink));
                 titleView.setPadding(0, dp(activity, 4), 0, dp(activity, 2));
                 item.addView(titleView, new LinearLayout.LayoutParams(
@@ -1073,20 +1060,20 @@ public final class MiniApps {
         summary.setOrientation(LinearLayout.VERTICAL);
         summary.setPadding(0, dp(activity, 10), 0, dp(activity, 10));
         TextView netLabel = label(activity, "NET WORTH", 9,
-                Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                Fonts.bold(),
                 activity.getColor(R.color.muted));
         netLabel.setLetterSpacing(0.18f);
         summary.addView(netLabel);
         TextView netValue = label(activity, "¥0.00", 32,
-                Typeface.create("sans-serif-black", Typeface.NORMAL),
+                Fonts.bold(),
                 activity.getColor(R.color.ink));
         summary.addView(netValue);
         LinearLayout totals = row(activity);
         TextView assetsValue = label(activity, "ASSETS  ¥0.00", 10,
-                Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                Fonts.bold(),
                 activity.getColor(R.color.ink_soft));
         TextView debtValue = label(activity, "LIABILITIES  ¥0.00", 10,
-                Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                Fonts.bold(),
                 activity.getColor(R.color.accent));
         totals.addView(assetsValue, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1322,7 +1309,7 @@ public final class MiniApps {
                 item.setGravity(Gravity.CENTER_VERTICAL);
                 item.setPadding(0, dp(activity, 8), 0, dp(activity, 8));
                 TextView date = label(activity, prettyDate(txn.date), 9,
-                        Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                        Fonts.bold(),
                         activity.getColor(R.color.muted));
                 item.addView(date, new LinearLayout.LayoutParams(dp(activity, 88),
                         ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1330,13 +1317,13 @@ public final class MiniApps {
                 body.setOrientation(LinearLayout.VERTICAL);
                 TextView title = label(activity,
                         txn.note.isEmpty() ? ledgerTitle(txn) : txn.note, 14,
-                        Typeface.create("sans-serif-light", Typeface.NORMAL),
+                        Fonts.regular(),
                         activity.getColor(R.color.ink));
                 title.setMaxLines(1);
                 title.setEllipsize(TextUtils.TruncateAt.END);
                 body.addView(title);
                 TextView meta = label(activity, ledgerMeta(txn), 9,
-                        Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                        Fonts.bold(),
                         activity.getColor(R.color.muted));
                 meta.setLetterSpacing(0.04f);
                 meta.setPadding(0, dp(activity, 2), 0, 0);
@@ -1348,12 +1335,12 @@ public final class MiniApps {
                 String sign = outflow ? "−" : inflow ? "+" : "→";
                 if ("balance".equals(txn.kind)) sign = "≈";
                 TextView value = label(activity, sign + LedgerBook.currency(txn.amount),
-                        14, Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                        14, Fonts.bold(),
                         activity.getColor(outflow ? R.color.accent : R.color.ink_soft));
                 item.addView(value, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 TextView delete = label(activity, "×", 17,
-                        Typeface.create("sans-serif-light", Typeface.NORMAL),
+                        Fonts.regular(),
                         activity.getColor(R.color.muted));
                 delete.setGravity(Gravity.CENTER);
                 delete.setPadding(dp(activity, 6), 0, 0, 0);
@@ -1380,7 +1367,7 @@ public final class MiniApps {
             TextView prev = action(activity, "‹");
             TextView next = action(activity, "›");
             TextView monthView = label(activity, LedgerBook.monthLabel(reportMonth[0]),
-                    11, Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                    11, Fonts.bold(),
                     activity.getColor(R.color.ink));
             monthView.setLetterSpacing(0.12f);
             top.addView(prev);
@@ -1389,7 +1376,7 @@ public final class MiniApps {
             View spacer = new View(activity);
             top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
             TextView title = label(activity, "REPORTS", 9,
-                    Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                    Fonts.bold(),
                     activity.getColor(R.color.muted));
             title.setLetterSpacing(0.18f);
             top.addView(title);
@@ -1449,7 +1436,7 @@ public final class MiniApps {
 
     private static TextView chip(Activity activity, String text) {
         TextView view = label(activity, text, 9,
-                Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                Fonts.bold(),
                 activity.getColor(R.color.ink_soft));
         view.setLetterSpacing(0.06f);
         view.setMinHeight(dp(activity, 24));
@@ -1515,7 +1502,7 @@ public final class MiniApps {
 
     private static void reportSection(Activity activity, LinearLayout parent, String title) {
         TextView view = label(activity, title, 9,
-                Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                Fonts.bold(),
                 activity.getColor(R.color.accent));
         view.setLetterSpacing(0.18f);
         view.setPadding(0, dp(activity, 18), 0, dp(activity, 4));
@@ -1526,7 +1513,7 @@ public final class MiniApps {
                                     List<LedgerBook.BalanceRow> rows,
                                     String totalLabel, double total) {
         TextView heading = label(activity, title, 10,
-                Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                Fonts.bold(),
                 activity.getColor(R.color.ink_soft));
         heading.setLetterSpacing(0.08f);
         heading.setPadding(0, dp(activity, 8), 0, dp(activity, 2));
@@ -1548,13 +1535,12 @@ public final class MiniApps {
         line.setGravity(Gravity.CENTER_VERTICAL);
         line.setPadding(0, dp(activity, 5), 0, dp(activity, 5));
         TextView label = label(activity, name, total ? 11 : 10,
-                Typeface.create(total ? "sans-serif-medium" : "sans-serif-light",
-                        Typeface.NORMAL),
+                total ? Fonts.bold() : Fonts.regular(),
                 activity.getColor(total ? R.color.ink : R.color.ink_soft));
         line.addView(label, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView value = label(activity, amount, total ? 12 : 11,
-                Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                Fonts.bold(),
                 activity.getColor(total ? R.color.ink : R.color.ink_soft));
         line.addView(value);
         parent.addView(line);
@@ -1599,7 +1585,7 @@ public final class MiniApps {
         view.setTextSize(size);
         view.setTextColor(activity.getColor(R.color.ink));
         view.setHintTextColor(activity.getColor(R.color.faint));
-        view.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        view.setTypeface(Fonts.regular());
         view.setBackground(null);
         view.setInputType(inputType);
         view.setPadding(0, 0, 0, 0);
@@ -1610,7 +1596,7 @@ public final class MiniApps {
 
     private static TextView action(Activity activity, String text) {
         TextView view = label(activity, text, 11,
-                Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                Fonts.bold(),
                 activity.getColor(R.color.accent));
         view.setLetterSpacing(0.16f);
         view.setGravity(Gravity.CENTER_VERTICAL);
@@ -1621,7 +1607,7 @@ public final class MiniApps {
 
     private static void addEmpty(Activity activity, LinearLayout parent, String text) {
         TextView empty = label(activity, text, 10,
-                Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                Fonts.bold(),
                 activity.getColor(R.color.muted));
         empty.setLetterSpacing(0.18f);
         empty.setPadding(0, dp(activity, 18), 0, 0);

@@ -99,7 +99,7 @@ final class LockWallpaper {
         float top = height * (290f / 766f) - lineHeight;
 
         Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
-        text.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+        text.setTypeface(Fonts.regular());
         text.setColor(Color.parseColor("#D95F3D"));
         text.setTextSize(textSize);
         text.setTextAlign(Paint.Align.CENTER);

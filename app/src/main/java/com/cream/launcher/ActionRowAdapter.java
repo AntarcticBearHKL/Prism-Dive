@@ -81,7 +81,7 @@ public final class ActionRowAdapter extends RecyclerView.Adapter<ActionRowAdapte
             int pad = Math.round(6f * density);
             holder.label.setText(label);
             holder.label.setTextColor(ink);
-            holder.label.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+            holder.label.setTypeface(Fonts.regular());
             holder.label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f);
             holder.label.setLetterSpacing(0f);
             holder.label.setMinHeight(0);

@@ -3,7 +3,7 @@
     android:id="@+id/index_section"
     android:layout_width="match_parent"
     android:layout_height="46dp"
-    android:fontFamily="sans-serif-medium"
+    android:fontFamily="@font/alibaba_health_bold"
     android:gravity="bottom"
     android:letterSpacing="0.3"
     android:paddingStart="24dp"

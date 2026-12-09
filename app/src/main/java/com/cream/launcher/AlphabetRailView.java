@@ -60,7 +60,7 @@ public final class AlphabetRailView extends View {
     public AlphabetRailView(Context context, AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
         paint.setTextAlign(Paint.Align.CENTER);
-        paint.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+        paint.setTypeface(Fonts.bold());
         paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
                 BASE_TEXT_SP, getResources().getDisplayMetrics()));
         searchPaint.setStyle(Paint.Style.STROKE);

@@ -1018,7 +1018,7 @@ public final class AgentChatController {
         label.setText("RETRY " + nextAttempt + " / " + MAX_LLM_ATTEMPTS);
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
         label.setTextColor(activity.getColor(R.color.accent));
-        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        label.setTypeface(Fonts.bold());
         label.setLetterSpacing(0.18f);
         card.addView(label);
 
@@ -1770,7 +1770,7 @@ public final class AgentChatController {
         titleView.setText(title);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
         titleView.setTextColor(activity.getColor(user ? R.color.accent : R.color.ink_soft));
-        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        titleView.setTypeface(Fonts.bold());
         titleView.setLetterSpacing(0.18f);
         card.addView(titleView);
 
@@ -1831,7 +1831,7 @@ public final class AgentChatController {
         titleView.setText(R.string.agent_you);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
         titleView.setTextColor(activity.getColor(R.color.accent));
-        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        titleView.setTypeface(Fonts.bold());
         titleView.setLetterSpacing(0.18f);
         card.addView(titleView);
 
@@ -1850,7 +1850,7 @@ public final class AgentChatController {
         caption.setText(captionText);
         caption.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
         caption.setTextColor(activity.getColor(R.color.ink));
-        caption.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        caption.setTypeface(Fonts.regular());
         caption.setPadding(0, dp(6), 0, 0);
         card.addView(caption);
 
@@ -1869,7 +1869,7 @@ public final class AgentChatController {
         label.setText(R.string.agent_reply);
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
         label.setTextColor(activity.getColor(R.color.muted));
-        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        label.setTypeface(Fonts.bold());
         label.setLetterSpacing(0.18f);
         card.addView(label);
 
@@ -1905,7 +1905,7 @@ public final class AgentChatController {
         label.setText(activity.getString(R.string.agent_thinking_label));
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
         label.setTextColor(activity.getColor(R.color.muted));
-        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        label.setTypeface(Fonts.bold());
         label.setLetterSpacing(0.18f);
         label.setPadding(0, dp(8), 0, 0);
         card.addView(label);
@@ -1971,7 +1971,7 @@ public final class AgentChatController {
         titleView.setText(title);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         titleView.setTextColor(activity.getColor(R.color.ink));
-        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        titleView.setTypeface(Fonts.bold());
         titleView.setMaxLines(1);
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
@@ -2011,7 +2011,7 @@ public final class AgentChatController {
         bodyView.setTextColor(activity.getColor(R.color.ink_soft));
         bodyView.setLineSpacing(0f, 1.12f);
         bodyView.setTextIsSelectable(true);
-        if (monospace) bodyView.setTypeface(Typeface.MONOSPACE);
+        if (monospace) bodyView.setTypeface(Fonts.regular());
         bodyView.setText(clip(body, UI_TEXT_LIMIT));
         bodyContainer.addView(bodyView);
 
@@ -2116,7 +2116,7 @@ public final class AgentChatController {
         titleView.setText(R.string.agent_process);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         titleView.setTextColor(activity.getColor(R.color.ink));
-        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        titleView.setTypeface(Fonts.bold());
         header.addView(titleView);
 
         processMeta = new TextView(activity);

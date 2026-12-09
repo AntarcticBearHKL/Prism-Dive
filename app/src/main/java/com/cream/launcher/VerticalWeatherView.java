@@ -40,7 +40,7 @@ public final class VerticalWeatherView extends View {
 
     public VerticalWeatherView(Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
-        Typeface black = Typeface.create("sans-serif-black", Typeface.NORMAL);
+        Typeface black = Fonts.bold();
         configure(tempPaint, black);
         configure(conditionPaint, black);
         configure(locationPaint, black);

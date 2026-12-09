@@ -31,7 +31,7 @@ public final class VerticalMastheadView extends View {
         super(context, attrs, defStyleAttr);
         baseSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 64f,
                 getResources().getDisplayMetrics());
-        paint.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+        paint.setTypeface(Fonts.bold());
         paint.setTextSize(baseSizePx);
         paint.setTextAlign(Paint.Align.LEFT);
         inkColor = context.getColor(R.color.ink);

@@ -186,14 +186,13 @@ final class MarkdownRenderer {
                                 .codeBlockTextColor(inkSoft)
                                 .codeBlockBackgroundColor(chip)
                                 .codeBlockMargin(dp(app, 10))
-                                .codeTypeface(Typeface.MONOSPACE)
-                                .codeBlockTypeface(Typeface.MONOSPACE)
+                                .codeTypeface(Fonts.regular())
+                                .codeBlockTypeface(Fonts.regular())
                                 .codeTextSize(sp(app, 14))
                                 .codeBlockTextSize(sp(app, 14))
                                 .headingBreakHeight(dp(app, 1))
                                 .headingBreakColor(line)
-                                .headingTypeface(Typeface.create("sans-serif-black",
-                                        Typeface.NORMAL))
+                                .headingTypeface(Fonts.bold())
                                 .headingTextSizeMultipliers(new float[]{
                                         1.45f, 1.3f, 1.16f, 1.06f, 1f, 0.92f})
                                 .thematicBreakColor(line)

@@ -89,7 +89,7 @@ public final class AgentSurfaceRenderer {
         if (mode != Mode.HOME) addHeader(root);
         String title = clip(surface.title, 120);        if (!title.isEmpty()) {
             TextView titleView = text(title, mode == Mode.FULL ? 32f : 27f, ink);
-            titleView.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+            titleView.setTypeface(Fonts.regular());
             titleView.setLetterSpacing(-0.02f);
             titleView.setPadding(0, dp(7), 0, 0);
             root.addView(titleView, matchWrap());
@@ -322,7 +322,7 @@ public final class AgentSurfaceRenderer {
             input.setTextColor(ink);
             input.setHintTextColor(faint);
             input.setHint(clip(field.optString("placeholder", ""), 120));
-            input.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+            input.setTypeface(Fonts.regular());
             String type = field.optString("type", "text");
             if ("number".equals(type)) {
                 input.setInputType(InputType.TYPE_CLASS_NUMBER
@@ -407,7 +407,7 @@ public final class AgentSurfaceRenderer {
                 LinearLayout cell = new LinearLayout(activity);
                 cell.setOrientation(LinearLayout.VERTICAL);
                 TextView value = text(clip(metric.optString("value", ""), 40), 20f, ink);
-                value.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+                value.setTypeface(Fonts.regular());
                 cell.addView(value);
                 TextView label = label(clip(metric.optString("label", ""), 40), muted);
                 label.setPadding(0, dp(3), 0, 0);
@@ -642,7 +642,7 @@ public final class AgentSurfaceRenderer {
             block.setPadding(dp(10), dp(10), dp(10), dp(10));
             block.setBackgroundColor(activity.getColor(R.color.agent_chip_bg));
             if ("code".equals(payload.optString("kind"))) {
-                block.setTypeface(Typeface.MONOSPACE);
+                block.setTypeface(Fonts.regular());
             }
             block.setPadding(dp(10), dp(10), dp(10), dp(10));
             LinearLayout.LayoutParams params = matchWrap();
@@ -772,7 +772,7 @@ public final class AgentSurfaceRenderer {
 
     private TextView label(String value, int color) {
         TextView view = text(value, 9f, color);
-        view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        view.setTypeface(Fonts.bold());
         view.setLetterSpacing(0.18f);
         return view;
     }

@@ -2745,7 +2745,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         TextView back = homeText("BACK", 10f, R.color.muted);
-        back.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        back.setTypeface(Fonts.bold());
         back.setLetterSpacing(0.18f);
         back.setPadding(0, dp(8), dp(14), dp(8));
         back.setOnClickListener(v -> closeSurfaceFullPage());
@@ -2754,7 +2754,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         View spacer = new View(this);
         header.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
         TextView type = homeText("SURFACE", 9f, R.color.accent);
-        type.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        type.setTypeface(Fonts.bold());
         type.setLetterSpacing(0.22f);
         header.addView(type);
         page.addView(header, new LinearLayout.LayoutParams(
@@ -2827,12 +2827,12 @@ public class MainActivity extends Activity implements LifecycleOwner {
         block.setPadding(0, dp(26), 0, dp(18));
 
         TextView eyebrow = homeText("SURFACE", 9f, R.color.accent);
-        eyebrow.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        eyebrow.setTypeface(Fonts.bold());
         eyebrow.setLetterSpacing(0.24f);
         block.addView(eyebrow);
 
         TextView title = homeText("All quiet.", 30f, R.color.ink);
-        title.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        title.setTypeface(Fonts.regular());
         title.setLetterSpacing(-0.02f);
         title.setPadding(0, dp(8), 0, 0);
         block.addView(title);
@@ -3581,7 +3581,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         task.titleView.setMaxLines(1);
         task.titleView.setEllipsize(TextUtils.TruncateAt.END);
         task.titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f);
-        task.titleView.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+        task.titleView.setTypeface(Fonts.bold());
         task.titleView.setTextColor(getColor(R.color.ink));
         task.titleView.setIncludeFontPadding(false);
         task.titleView.setGravity(Gravity.TOP | Gravity.START);
@@ -3615,7 +3615,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
                 start, builder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         builder.setSpan(new ForegroundColorSpan(getColor(R.color.muted)),
                 start, builder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        builder.setSpan(new TypefaceSpan("sans-serif-medium"),
+        builder.setSpan(new TypefaceSpan(Fonts.bold()),
                 start, builder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         builder.append("   ").append(title);
         view.setText(builder);
@@ -4858,15 +4858,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     }
 
     private Typeface taskTitleTypeface() {
-        try {
-            return getResources().getFont(R.font.task_title_light);
-        } catch (Throwable error) {
-            try {
-                return Typeface.createFromFile("/system/fonts/Inter-Light.otf");
-            } catch (Throwable ignored) {
-                return Typeface.create("sans-serif-light", Typeface.NORMAL);
-            }
-        }
+        return Fonts.regular();
     }
 
     private void openTask(AgentTask task) {

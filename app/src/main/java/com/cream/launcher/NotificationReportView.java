@@ -50,7 +50,7 @@ public final class NotificationReportView extends LinearLayout {
         setPadding(0, dp(2), 0, 0);
 
         TextView title = text("通知汇总", 27f, ink());
-        title.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        title.setTypeface(Fonts.regular());
         title.setLetterSpacing(-0.02f);
         addView(title, matchWrap());
 
@@ -219,7 +219,7 @@ public final class NotificationReportView extends LinearLayout {
 
     private TextView label(String value, int color, float spacing) {
         TextView view = text(value, 9f, color);
-        view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        view.setTypeface(Fonts.bold());
         view.setLetterSpacing(spacing);
         return view;
     }

@@ -39,7 +39,7 @@ public final class HeartbeatView extends View {
         labelPaint.setColor(context.getColor(R.color.muted));
         labelPaint.setTextSize(sp(7f));
         labelPaint.setTextAlign(Paint.Align.CENTER);
-        labelPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        labelPaint.setTypeface(Fonts.bold());
         labelPaint.setLetterSpacing(0.18f);
     }
 

@@ -89,8 +89,7 @@ public final class SurfaceDeckView extends LinearLayout {
         pageCount = new TextView(context);
         pageCount.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
         pageCount.setTextColor(context.getColor(R.color.muted));
-        pageCount.setTypeface(android.graphics.Typeface.create(
-                "sans-serif-medium", android.graphics.Typeface.NORMAL));
+        pageCount.setTypeface(Fonts.bold());
         pageCount.setLetterSpacing(0.16f);
         pageCount.setIncludeFontPadding(false);
         pageCount.setPadding(dp(10), 0, 0, 0);
@@ -223,8 +222,7 @@ public final class SurfaceDeckView extends LinearLayout {
         view.setText(value);
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
         view.setTextColor(color);
-        view.setTypeface(android.graphics.Typeface.create(
-                "sans-serif-medium", android.graphics.Typeface.NORMAL));
+        view.setTypeface(Fonts.bold());
         view.setLetterSpacing(0.18f);
         view.setIncludeFontPadding(false);
         view.setGravity(Gravity.CENTER_VERTICAL);

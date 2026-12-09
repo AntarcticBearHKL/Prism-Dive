@@ -66,7 +66,7 @@ final class ToolsDirectoryView {
         titleView.setText(group.title);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         titleView.setTextColor(activity.getColor(R.color.ink));
-        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        titleView.setTypeface(Fonts.bold());
         header.addView(titleView);
 
         TextView groupCount = new TextView(activity);
@@ -132,7 +132,7 @@ final class ToolsDirectoryView {
         titleView.setText(doc.title);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         titleView.setTextColor(activity.getColor(R.color.ink));
-        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        titleView.setTypeface(Fonts.bold());
         titleRow.addView(titleView, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -140,7 +140,7 @@ final class ToolsDirectoryView {
         nameView.setText(doc.name);
         nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f);
         nameView.setTextColor(activity.getColor(R.color.muted));
-        nameView.setTypeface(Typeface.MONOSPACE);
+        nameView.setTypeface(Fonts.regular());
         LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         nameParams.leftMargin = dp(activity, 6);
