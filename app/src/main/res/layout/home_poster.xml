@@ -147,55 +147,29 @@
             android:layout_height="1dp"
             android:background="@color/line" />
 
+        <!-- The deck pager lives on the line that used to hold the loop heartbeat. -->
         <LinearLayout
             android:id="@+id/home_loop_card"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingStart="24dp"
-            android:paddingTop="9dp"
-            android:paddingEnd="24dp"
-            android:paddingBottom="4dp">
+            android:layout_height="34dp"
+            android:gravity="center"
+            android:orientation="horizontal">
 
-            <LinearLayout
-                android:layout_width="match_parent"
+            <com.cream.launcher.SurfaceDotsView
+                android:id="@+id/home_pager_dots"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+
+            <TextView
+                android:id="@+id/home_pager_count"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="@font/alibaba_puhuiti_bold"
-                    android:includeFontPadding="false"
-                    android:letterSpacing="0.24"
-                    android:text="LOOP"
-                    android:textColor="@color/accent"
-                    android:textSize="9sp" />
-
-                <Space
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="1" />
-
-                <TextView
-                    android:id="@+id/home_agent_state"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="@font/alibaba_puhuiti_bold"
-                    android:includeFontPadding="false"
-                    android:letterSpacing="0.06"
-                    android:text="IDLE"
-                    android:textColor="@color/muted"
-                    android:textSize="12sp" />
-            </LinearLayout>
-
-            <com.cream.launcher.HeartbeatView
-                android:id="@+id/home_heartbeat"
-                android:layout_width="match_parent"
-                android:layout_height="30dp"
-                android:layout_marginTop="1dp"
-                android:visibility="gone" />
+                android:layout_marginStart="10dp"
+                android:fontFamily="@font/alibaba_puhuiti_bold"
+                android:includeFontPadding="false"
+                android:letterSpacing="0.16"
+                android:textColor="@color/muted"
+                android:textSize="9sp" />
         </LinearLayout>
 
         <View
@@ -242,6 +216,64 @@
             android:paddingBottom="4dp">
 
             <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:baselineAligned="false"
+                android:orientation="horizontal"
+                android:paddingTop="2dp">
+
+                <LinearLayout
+                    android:id="@+id/home_reference_action"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@drawable/deck_action_line_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="@font/alibaba_puhuiti_bold"
+                        android:includeFontPadding="false"
+                        android:letterSpacing="0.16"
+                        android:text="REFERENCE"
+                        android:textColor="@color/accent"
+                        android:textSize="10sp" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="22dp"
+                    android:layout_gravity="center_vertical"
+                    android:background="@color/line" />
+
+                <LinearLayout
+                    android:id="@+id/home_archive_action"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@drawable/deck_action_line_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="@font/alibaba_puhuiti_bold"
+                        android:includeFontPadding="false"
+                        android:letterSpacing="0.16"
+                        android:text="ARCHIVED"
+                        android:textColor="@color/ink_soft"
+                        android:textSize="10sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
                 android:id="@+id/home_intent_card"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -268,9 +300,16 @@
                             android:gravity="center_vertical"
                             android:orientation="horizontal">
 
-                            <View
+                            <ImageView
+                                android:id="@+id/home_reference_icon"
                                 android:layout_width="48dp"
-                                android:layout_height="1dp" />
+                                android:layout_height="48dp"
+                                android:contentDescription="@string/reference_report"
+                                android:padding="11dp"
+                                android:rotation="-12"
+                                android:src="@drawable/ic_report"
+                                android:tint="@color/accent"
+                                android:visibility="invisible" />
 
                             <TextView
                                 android:layout_width="wrap_content"

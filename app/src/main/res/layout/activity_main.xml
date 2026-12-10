@@ -136,6 +136,21 @@
             </FrameLayout>
         </LinearLayout>
 
+        <!-- The pinned report sits beside the wish masthead while referenced. -->
+        <ImageView
+            android:id="@+id/compose_reference_icon"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_gravity="top|start"
+            android:layout_marginStart="84dp"
+            android:layout_marginTop="8dp"
+            android:contentDescription="@string/reference_report"
+            android:padding="10dp"
+            android:rotation="-12"
+            android:src="@drawable/ic_report"
+            android:tint="@color/accent"
+            android:visibility="gone" />
+
         <!-- Hold-to-talk, lifted above the keyboard without resizing the page. -->
         <FrameLayout
             android:id="@+id/compose_voice"

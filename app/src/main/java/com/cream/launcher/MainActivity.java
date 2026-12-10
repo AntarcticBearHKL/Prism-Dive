@@ -238,6 +238,16 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private View homeVoice;
     private ImageView homeVoiceIcon;
     private LoadingDotsView homeVoiceDots;
+    private SurfaceDotsView homePagerDots;
+    private TextView homePagerCount;
+    private View homeReferenceAction;
+    private View homeArchiveAction;
+    private ImageView homeReferenceIcon;
+    private ImageView composeReferenceIcon;
+    private AgentSurface currentHomeSurface;
+    private String referenceContext = "";
+    private String referencedSurfaceId = "";
+    private final Map<String, NotificationCenter.Item> notificationSurfaces = new HashMap<>();
     private VoiceInput voiceInput;
     private VoiceInput homeVoiceInput;
     private TextView perceiveTypeWatermark;
@@ -295,7 +305,6 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private ScrollView homeCardsScroll;
     private TextView nowDateView;
     private TextView nowTimeView;
-    private TextView agentStateView;
     private final Runnable clockRunnable = new Runnable() {
         @Override
         public void run() {
@@ -498,6 +507,12 @@ public class MainActivity extends Activity implements LifecycleOwner {
         homeVoice = findViewById(R.id.home_voice);
         homeVoiceIcon = findViewById(R.id.home_voice_icon);
         homeVoiceDots = findViewById(R.id.home_voice_dots);
+        homePagerDots = findViewById(R.id.home_pager_dots);
+        homePagerCount = findViewById(R.id.home_pager_count);
+        homeReferenceAction = findViewById(R.id.home_reference_action);
+        homeArchiveAction = findViewById(R.id.home_archive_action);
+        homeReferenceIcon = findViewById(R.id.home_reference_icon);
+        composeReferenceIcon = findViewById(R.id.compose_reference_icon);
         voiceInput = new VoiceInput(this, new VoiceInput.Listener() {
             @Override
             public void onState(int state) {
@@ -555,7 +570,6 @@ public class MainActivity extends Activity implements LifecycleOwner {
         homeIntentWant = findViewById(R.id.home_intent_want);
         nowDateView = findViewById(R.id.home_now_date);
         nowTimeView = findViewById(R.id.home_now_time);
-        agentStateView = findViewById(R.id.home_agent_state);
         posterNotifications = findViewById(R.id.poster_notifications);
         notificationList = findViewById(R.id.notification_list);
         notificationCount = findViewById(R.id.notification_count);
@@ -2306,8 +2320,9 @@ public class MainActivity extends Activity implements LifecycleOwner {
         String prompt = text.isEmpty() ? "I PERCEIVE." : text;
         AgentTask task = addTaskShell(taskTitle(prompt));
         tasks.add(task);
-        if (image != null) task.controller.submitTextWithImage(prompt, image);
-        else task.controller.submitText(prompt);
+        String submitted = withReference(prompt);
+        if (image != null) task.controller.submitTextWithImage(submitted, image);
+        else task.controller.submitText(submitted);
 
         // Return to the launcher; the conversation is available from the red
         // rail or the body when the user chooses to open it.
@@ -2735,6 +2750,21 @@ public class MainActivity extends Activity implements LifecycleOwner {
             PressMotion.attach(homeDatabaseAction, 0.985f, 0.6f);
             homeDatabaseAction.setOnClickListener(view -> openDatabase());
         }
+        if (homeReferenceAction != null) {
+            PressMotion.attach(homeReferenceAction, 0.985f, 0.6f);
+            homeReferenceAction.setOnClickListener(view -> referenceCurrentSurface());
+        }
+        if (homeArchiveAction != null) {
+            PressMotion.attach(homeArchiveAction, 0.985f, 0.6f);
+            homeArchiveAction.setOnClickListener(view -> archiveCurrentSurface());
+        }
+        if (homeReferenceIcon != null) {
+            homeReferenceIcon.setOnClickListener(view -> openReferencedSurface());
+        }
+        if (composeReferenceIcon != null) {
+            PressMotion.attach(composeReferenceIcon);
+            composeReferenceIcon.setOnClickListener(view -> openReferencedSurface());
+        }
         mainHandler.removeCallbacks(clockRunnable);
         mainHandler.post(clockRunnable);
     }
@@ -2756,7 +2786,8 @@ public class MainActivity extends Activity implements LifecycleOwner {
      * proactive loop decides that something deserves to be surfaced.
      */
     private static final int MAX_HOME_SURFACES = 8;
-    private static final String NOTIFICATION_SURFACE_ID = "home-notifications";
+    private static final int MAX_HOME_NOTICES = 4;
+    private static final String NOTICE_PREFIX = "notice:";
 
     private void refreshHomeCards() {
         if (homeTaskList == null) return;
@@ -2768,20 +2799,36 @@ public class MainActivity extends Activity implements LifecycleOwner {
 
         List<AgentSurface> surfaces = surfaceStore == null
                 ? new ArrayList<>() : surfaceStore.activeHomeSurfaces();
-        if (!notices.isEmpty()) {
-            AgentSurface notificationSurface = new AgentSurface();
-            notificationSurface.id = NOTIFICATION_SURFACE_ID;
-            notificationSurface.type = AgentSurface.TYPE_NOTIFICATION;
-            notificationSurface.title = "通知汇总";
-            notificationSurface.scope = AgentSurface.SCOPE_HOME;
-            notificationSurface.status = AgentSurface.STATUS_ACTIVE;
-            surfaces.add(0, notificationSurface);
+        notificationSurfaces.clear();
+        List<AgentSurface> noticeSurfaces = new ArrayList<>();
+        int noticeCount = Math.min(notices.size(), MAX_HOME_NOTICES);
+        for (int i = 0; i < noticeCount; i++) {
+            NotificationCenter.Item item = notices.get(i);
+            AgentSurface notice = new AgentSurface();
+            notice.id = NOTICE_PREFIX + item.key;
+            notice.type = AgentSurface.TYPE_NOTIFICATION;
+            notice.title = item.appLabel;
+            notice.scope = AgentSurface.SCOPE_HOME;
+            notice.status = AgentSurface.STATUS_ACTIVE;
+            notice.updatedAt = item.postTime;
+            try {
+                notice.payload.put("app", item.appLabel);
+                notice.payload.put("title", item.title);
+                notice.payload.put("body", item.body);
+                notice.payload.put("time", item.postTime);
+            } catch (Exception ignored) {
+            }
+            noticeSurfaces.add(notice);
+            notificationSurfaces.put(notice.id, item);
         }
+        surfaces.addAll(0, noticeSurfaces);
         if (surfaces.size() > MAX_HOME_SURFACES) {
             surfaces = new ArrayList<>(surfaces.subList(0, MAX_HOME_SURFACES));
         }
         if (surfaces.isEmpty()) {
             homeSurfaceId = null;
+            currentHomeSurface = null;
+            updateHomePager(0, 0);
             addIdleSurface();
             return;
         }
@@ -2823,7 +2870,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         boolean currentReply = AgentSurface.TYPE_REPLY.equals(surfaces.get(start).type);
         if (!currentWaiting && firstWaiting >= 0) {
             // A question/confirmation always takes the stage over a report or
-            // the notification report.
+            // a notification.
             start = firstWaiting;
             homeSurfaceId = surfaces.get(start).id;
         } else if (newReply && replyIndex >= 0
@@ -2834,8 +2881,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
             lastReplySurfaceId = replyId;
         } else if (newNotifications && !currentWaiting && firstWaiting < 0
                 && !currentReply) {
-            // A freshly captured notification brings its report to the front,
-            // but never yanks the user away from a reply they are reading.
+            // A freshly captured notification takes the stage first.
             start = 0;
             homeSurfaceId = surfaces.get(0).id;
         }
@@ -2847,18 +2893,12 @@ public class MainActivity extends Activity implements LifecycleOwner {
             public View createContent(AgentSurface surface) {
                 if (surface != null
                         && AgentSurface.TYPE_NOTIFICATION.equals(surface.type)) {
-                    return new NotificationReportView(MainActivity.this, notices,
-                            new NotificationReportView.Listener() {
-                                @Override
-                                public void onOpen(NotificationCenter.Item item) {
-                                    openNotificationItem(item);
-                                }
-
-                                @Override
-                                public void onClear() {
-                                    clearNotificationReport();
-                                }
-                            });
+                    NotificationCenter.Item item = notificationSurfaces.get(surface.id);
+                    if (item != null) {
+                        return new NotificationPanelView(MainActivity.this, item,
+                                MainActivity.this::openNotificationItem);
+                    }
+                    return null;
                 }
                 return AgentSurfaceRenderer.render(MainActivity.this, surface,
                         AgentSurfaceRenderer.Mode.HOME, homeSurfaceCallbacks());
@@ -2871,33 +2911,110 @@ public class MainActivity extends Activity implements LifecycleOwner {
             }
 
             @Override
-            public boolean canReply(AgentSurface surface) {
-                return surface != null
-                        && !AgentSurface.TYPE_NOTIFICATION.equals(surface.type)
-                        && findTaskByConversation(surface.conversationId) != null;
-            }
-
-            @Override
-            public void onReply(AgentSurface surface) {
-                replyToSurface(surface);
-            }
-
-            @Override
-            public void onClose(AgentSurface surface) {
-                dismissAgentSurface(surface);
-            }
-
-            @Override
             public void onPageSelected(AgentSurface surface, int index) {
                 homeSurfaceId = surface == null ? null : surface.id;
+                currentHomeSurface = surface;
                 if (surface != null && AgentSurface.TYPE_REPLY.equals(surface.type)) {
                     lastReplySurfaceId = surface.id;
                 }
+                updateHomePager(index, deckSurfaces.size());
             }
         });
         LinearLayout.LayoutParams deckParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         homeTaskList.addView(deck, deckParams);
+        currentHomeSurface = deckSurfaces.get(start);
+        updateHomePager(start, deckSurfaces.size());
+    }
+
+    private void updateHomePager(int selected, int count) {
+        if (homePagerDots != null) homePagerDots.setDots(count, selected);
+        if (homePagerCount != null) {
+            if (count > 0) {
+                homePagerCount.setText(String.format(Locale.ENGLISH,
+                        "%02d / %02d", selected + 1, count));
+                homePagerCount.setVisibility(View.VISIBLE);
+            } else {
+                homePagerCount.setText("");
+                homePagerCount.setVisibility(View.GONE);
+            }
+        }
+        boolean enabled = count > 0;
+        for (View action : new View[]{homeReferenceAction, homeArchiveAction}) {
+            if (action == null) continue;
+            action.setEnabled(enabled);
+            action.setAlpha(enabled ? 1f : 0.35f);
+        }
+    }
+
+    private void referenceCurrentSurface() {
+        AgentSurface surface = currentHomeSurface;
+        if (surface == null) return;
+        AgentSurface latest = surfaceStore == null ? null : surfaceStore.get(surface.id);
+        if (latest != null) surface = latest;
+        NotificationCenter.Item notice = notificationSurfaces.get(surface.id);
+        referenceContext = buildReferenceContext(surface, notice);
+        referencedSurfaceId = surface.id;
+        updateReferenceIndicators();
+        if (notice != null) {
+            String seed = "用户引用了一条通知。\n应用：" + notice.appLabel
+                    + (notice.title == null || notice.title.isEmpty()
+                    ? "" : "\n标题：" + notice.title)
+                    + (notice.body == null || notice.body.isEmpty()
+                    ? "" : "\n内容：" + notice.body)
+                    + "\n\n请先简要说明这条通知，然后等待用户的下一步指示。";
+            AgentTask task = createTaskInternal(seed);
+            mainHandler.postDelayed(() -> {
+                if (tasks.contains(task)) openTask(task);
+            }, 160L);
+        }
+    }
+
+    private void archiveCurrentSurface() {
+        AgentSurface surface = currentHomeSurface;
+        if (surface == null) return;
+        NotificationCenter.Item notice = notificationSurfaces.get(surface.id);
+        if (notice != null) {
+            if (notificationCenter != null) notificationCenter.remove(notice.key);
+        } else {
+            dismissAgentSurface(surface);
+        }
+        if (surface.id.equals(referencedSurfaceId)) {
+            referenceContext = "";
+            referencedSurfaceId = "";
+            updateReferenceIndicators();
+        }
+    }
+
+    private String buildReferenceContext(AgentSurface surface,
+                                         NotificationCenter.Item notice) {
+        if (notice != null) {
+            return "应用：" + notice.appLabel
+                    + (notice.title == null || notice.title.isEmpty()
+                    ? "" : "\n标题：" + notice.title)
+                    + (notice.body == null || notice.body.isEmpty()
+                    ? "" : "\n内容：" + notice.body);
+        }
+        String title = surface.title == null ? "" : surface.title.trim();
+        String body = surfaceBody(surface);
+        if (body.isEmpty()) body = surface.subtitle == null ? "" : surface.subtitle.trim();
+        return (title.isEmpty() ? "" : "标题：" + title + "\n") + "内容：" + body;
+    }
+
+    private void updateReferenceIndicators() {
+        boolean pinned = !referenceContext.isEmpty();
+        if (homeReferenceIcon != null) {
+            homeReferenceIcon.setVisibility(pinned ? View.VISIBLE : View.INVISIBLE);
+        }
+        if (composeReferenceIcon != null) {
+            composeReferenceIcon.setVisibility(pinned ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void openReferencedSurface() {
+        if (referencedSurfaceId.isEmpty() || surfaceStore == null) return;
+        AgentSurface surface = surfaceStore.get(referencedSurfaceId);
+        if (surface != null) openSurfaceFullPage(surface);
     }
 
     private void openNotificationItem(NotificationCenter.Item item) {
@@ -2908,7 +3025,6 @@ public class MainActivity extends Activity implements LifecycleOwner {
         } else {
             openPackage(item.packageName);
         }
-        notificationCenter.remove(item.key);
     }
 
     private void openPackage(String packageName) {
@@ -3867,30 +3983,8 @@ public class MainActivity extends Activity implements LifecycleOwner {
 
     private void refreshHomeFeed() {
         updateNowClock();
-        refreshAgentState();
         refreshHomeCards();
         updateSystemGestureExclusion();
-    }
-
-    private void refreshAgentState() {
-        if (agentStateView == null) return;
-        boolean working = false;
-        int attempt = 1;
-        int maxAttempts = 1;
-        for (AgentTask task : tasks) {
-            if (task.controller != null && task.controller.isWorking()) {
-                working = true;
-                attempt = Math.max(attempt, task.controller.getLlmAttempt());
-                maxAttempts = Math.max(maxAttempts, task.controller.getMaxLlmAttempts());
-            }
-        }
-        if (working) {
-            agentStateView.setText("WORKING " + attempt + "/" + maxAttempts);
-        } else {
-            agentStateView.setText("IDLE");
-        }
-        agentStateView.setTextColor(getColor(
-                working ? R.color.accent : R.color.muted));
     }
 
     private void styleFeatured(AgentTask task, int index) {
@@ -5033,7 +5127,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private void createImageTask(byte[] jpeg) {
         AgentTask task = addTaskShell("I PERCEIVE.");
         tasks.add(task);
-        task.controller.submitImage(jpeg);
+        task.controller.submitTextWithImage(withReference("I PERCEIVE."), jpeg);
         mainHandler.post(this::refreshHomeFeed);
         persistThreads();
         mainHandler.postDelayed(() -> {
@@ -5119,6 +5213,16 @@ public class MainActivity extends Activity implements LifecycleOwner {
     }
 
     private AgentTask createTask(String text) {
+        return createTaskInternal(withReference(text));
+    }
+
+    private String withReference(String text) {
+        if (referenceContext.isEmpty()) return text;
+        return "【引用上下文】\n" + referenceContext
+                + "\n【引用结束】\n\n" + text;
+    }
+
+    private AgentTask createTaskInternal(String text) {
         AgentTask task = addTaskShell(taskTitle(text));
         tasks.add(task);
         task.controller.submitText(text);
@@ -5163,8 +5267,6 @@ public class MainActivity extends Activity implements LifecycleOwner {
         task.controller = new AgentChatController(this, page, agentHost,
                 () -> removeTask(task), this::closeTask,
                 content -> updateTaskExcerpt(task, content), this::persistThreads);
-        task.controller.setOnWorkStateChanged(
-                () -> mainHandler.post(this::refreshAgentState));
         page.findViewById(R.id.agent_back).setOnClickListener(view -> closeTask());
         page.setVisibility(View.GONE);
         agentPageHost.addView(page, new FrameLayout.LayoutParams(

@@ -12,6 +12,7 @@
     <string name="camera_failed">COULD NOT READ THE PHOTO</string>
     <string name="camera_permission">CAMERA PERMISSION NEEDED</string>
     <string name="voice_input">Voice input</string>
+    <string name="reference_report">Referenced report</string>
 
     <!-- Desktop Agent. -->
     <string name="agent_input_hint">ASK ANYTHING…</string>
