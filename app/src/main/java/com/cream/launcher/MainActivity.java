@@ -201,6 +201,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private int lastNotificationCount;
     private View composeLayer;
     private LinearLayout composePanel;
+    private View composePerceive;
     private TextView composeHero;
     private EditText composeInput;
     private FrameLayout transitionLayer;
@@ -281,7 +282,6 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private View homeRecordsAction;
     private View homeDatabaseAction;
     private View homeIntentWant;
-    private View homeIntentPerceive;
     private LinearLayout homeCards;
     private ScrollView homeCardsScroll;
     private TextView nowDateView;
@@ -346,6 +346,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private View wishDragGhost;
     private android.graphics.Bitmap wishDragBitmap;
     private boolean perceiveDragging;
+    private boolean perceiveFromCompose;
     private boolean perceiveDragReady;
     private float perceiveDragDy;
     private float perceiveDragProgress;
@@ -465,6 +466,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         homeTaskList = findViewById(R.id.home_task_list);
         composeLayer = findViewById(R.id.compose_layer);
         composePanel = findViewById(R.id.compose_panel);
+        composePerceive = findViewById(R.id.compose_perceive);
         composeHero = findViewById(R.id.compose_hero);
         composeInput = findViewById(R.id.compose_input);
         perceiveLayer = findViewById(R.id.perceive_layer);
@@ -498,7 +500,6 @@ public class MainActivity extends Activity implements LifecycleOwner {
         homeRecordsAction = findViewById(R.id.home_records_action);
         homeDatabaseAction = findViewById(R.id.home_database_action);
         homeIntentWant = findViewById(R.id.home_intent_want);
-        homeIntentPerceive = findViewById(R.id.home_intent_perceive);
         nowDateView = findViewById(R.id.home_now_date);
         nowTimeView = findViewById(R.id.home_now_time);
         agentStateView = findViewById(R.id.home_agent_state);
@@ -1603,6 +1604,10 @@ public class MainActivity extends Activity implements LifecycleOwner {
 
     private void setupPerceive() {
         if (perceiveLayer == null) return;
+        if (composePerceive != null) {
+            PressMotion.attach(composePerceive);
+            composePerceive.setOnClickListener(view -> beginPerceiveFromCompose());
+        }
         PressMotion.attach(perceiveCameraFrame);
         PressMotion.attach(perceiveSend);
         perceiveCameraFrame.setOnClickListener(view -> capturePerceivePhoto());
@@ -1744,7 +1749,27 @@ public class MainActivity extends Activity implements LifecycleOwner {
         perceivePhotoScroll.setY(lensBottom + dp(12) - stripHeight);
     }
 
+    private void beginPerceiveFromCompose() {
+        if (!composing || perceiving || perceiveClosing || wishClosing
+                || root == null || root.getProgress() > 0.01f) {
+            return;
+        }
+        if (checkSelfPermission(android.Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
+            pendingPerceiveSource = composePerceive;
+            perceiveFromCompose = true;
+            requestPermissions(new String[]{android.Manifest.permission.CAMERA},
+                    REQUEST_CAMERA_PERMISSION);
+            return;
+        }
+        perceiveFromCompose = true;
+        hideKeyboard(composeInput);
+        composeInput.clearFocus();
+        openPerceivePage(composePerceive);
+    }
+
     private void beginPerceiveFlow(View source) {
+        perceiveFromCompose = false;
         if (composing || perceiving || perceiveClosing || toolsOpen || openTask != null
                 || root == null || root.getProgress() > 0.01f) {
             return;
@@ -1766,10 +1791,21 @@ public class MainActivity extends Activity implements LifecycleOwner {
         haltHomeRows();
         resetPerceiveField();
         if (perceiveMasthead != null) perceiveMasthead.setVisibility(View.VISIBLE);
-        homeContent.animate().cancel();
-        homeContent.setVisibility(View.VISIBLE);
-        homeContent.setAlpha(1f);
-        homeContent.animate().alpha(0f).setDuration(180L).start();
+        if (perceiveFromCompose) {
+            composeLayer.animate().cancel();
+            composeLayer.setVisibility(View.VISIBLE);
+            composeLayer.setAlpha(1f);
+            composeLayer.animate().alpha(0f).setDuration(180L)
+                    .withEndAction(() -> {
+                        if (perceiving) composeLayer.setVisibility(View.GONE);
+                    })
+                    .start();
+        } else {
+            homeContent.animate().cancel();
+            homeContent.setVisibility(View.VISIBLE);
+            homeContent.setAlpha(1f);
+            homeContent.animate().alpha(0f).setDuration(180L).start();
+        }
         setAlpha(homePosterTitle, 0f);
         resetHomeExitTransforms();
         perceiveLayer.animate().cancel();
@@ -2155,7 +2191,19 @@ public class MainActivity extends Activity implements LifecycleOwner {
         perceiveLayer.setAlpha(1f);
         perceiveLayer.setTranslationY(0f);
         resetPerceiveField();
-        showHomeInstant();
+        boolean returnToCompose = perceiveFromCompose;
+        perceiveFromCompose = false;
+        if (returnToCompose) {
+            composing = true;
+            composeLayer.setVisibility(View.VISIBLE);
+            composeLayer.setAlpha(1f);
+            composeInput.requestFocus();
+            composeInput.post(() -> {
+                if (composing && !perceiving) showKeyboard(composeInput);
+            });
+        } else {
+            showHomeInstant();
+        }
         perceiveClosing = false;
     }
 
@@ -2406,9 +2454,14 @@ public class MainActivity extends Activity implements LifecycleOwner {
         if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             View source = pendingPerceiveSource;
             pendingPerceiveSource = null;
-            if (!perceiving && !composing) openPerceivePage(source);
+            if (perceiveFromCompose) {
+                beginPerceiveFromCompose();
+            } else if (!perceiving && !composing) {
+                openPerceivePage(source);
+            }
         } else {
             pendingPerceiveSource = null;
+            perceiveFromCompose = false;
             Toast.makeText(this, R.string.camera_permission, Toast.LENGTH_SHORT).show();
         }
     }
@@ -2477,10 +2530,6 @@ public class MainActivity extends Activity implements LifecycleOwner {
         if (homeIntentWant != null) {
             PressMotion.attach(homeIntentWant, 0.985f, 0.6f);
             homeIntentWant.setOnClickListener(view -> openWishFlow(null));
-        }
-        if (homeIntentPerceive != null) {
-            PressMotion.attach(homeIntentPerceive, 0.985f, 0.6f);
-            homeIntentPerceive.setOnClickListener(view -> beginPerceiveFlow(null));
         }
         if (homeHistoryAction != null) {
             PressMotion.attach(homeHistoryAction, 0.985f, 0.6f);
@@ -4225,6 +4274,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
             return;
         }
         composing = true;
+        perceiveFromCompose = false;
         updateSystemGestureExclusion();
         registerTaskBackCallback();
         haltHomeRows();
@@ -4613,6 +4663,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         if (!composing || wishClosing) return;
         wishClosing = true;
         composing = false;
+        perceiveFromCompose = false;
         updateSystemGestureExclusion();
         wishDragging = false;
         if (wishDragAnimator != null) {
