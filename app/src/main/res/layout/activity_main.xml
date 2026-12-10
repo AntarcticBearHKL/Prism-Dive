@@ -139,14 +139,15 @@
         <!-- Hold-to-talk, lifted above the keyboard without resizing the page. -->
         <ImageView
             android:id="@+id/compose_mic"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
             android:layout_gravity="bottom|center_horizontal"
             android:layout_marginBottom="20dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/voice_input"
             android:padding="12dp"
-            android:src="@drawable/ic_mic" />
+            android:src="@drawable/ic_mic"
+            android:tint="@color/accent" />
     </FrameLayout>
 
     <include layout="@layout/perceive_page" />

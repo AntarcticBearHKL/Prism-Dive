@@ -1363,17 +1363,23 @@ public class MainActivity extends Activity implements LifecycleOwner {
         if (composeMic == null) return;
         int color;
         float alpha;
+        float scale;
         if (state == VoiceInput.STATE_RECORDING) {
             color = getColor(R.color.accent);
             alpha = 1f;
+            scale = 1.12f;
         } else if (state == VoiceInput.STATE_TRANSCRIBING) {
             color = getColor(R.color.muted);
             alpha = 0.55f;
+            scale = 1f;
         } else {
-            color = getColor(R.color.ink);
+            color = getColor(R.color.accent);
             alpha = 1f;
+            scale = 1f;
         }
         composeMic.setAlpha(alpha);
+        composeMic.setScaleX(scale);
+        composeMic.setScaleY(scale);
         composeMic.setImageTintList(android.content.res.ColorStateList.valueOf(color));
     }
 
