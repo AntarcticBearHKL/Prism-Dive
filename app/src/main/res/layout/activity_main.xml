@@ -113,7 +113,7 @@
                     android:paddingStart="4dp"
                     android:paddingTop="10dp"
                     android:paddingEnd="52dp"
-                    android:paddingBottom="130dp"
+                    android:paddingBottom="84dp"
                     android:scrollbars="vertical"
                     android:singleLine="false"
                     android:textAlignment="viewStart"
@@ -136,26 +136,17 @@
             </FrameLayout>
         </LinearLayout>
 
-        <!-- Hold-to-talk, sized like the masthead and lifted above the keyboard. -->
-        <TextView
+        <!-- Hold-to-talk, lifted above the keyboard without resizing the page. -->
+        <ImageView
             android:id="@+id/compose_mic"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:layout_gravity="bottom|center_horizontal"
             android:layout_marginBottom="20dp"
-            android:background="@drawable/voice_mic_bg"
-            android:fontFamily="@font/alibaba_puhuiti_bold"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:letterSpacing="0.02"
-            android:minWidth="200dp"
-            android:paddingStart="30dp"
-            android:paddingTop="8dp"
-            android:paddingEnd="30dp"
-            android:paddingBottom="14dp"
-            android:text="MIC"
-            android:textColor="@color/ink"
-            android:textSize="64sp" />
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/voice_input"
+            android:padding="12dp"
+            android:src="@drawable/ic_mic" />
     </FrameLayout>
 
     <include layout="@layout/perceive_page" />

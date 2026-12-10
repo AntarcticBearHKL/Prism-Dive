@@ -232,7 +232,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private TextView perceiveSend;
     private TextView composeTypeWatermark;
     private TextView composeSend;
-    private TextView composeMic;
+    private ImageView composeMic;
     private VoiceInput voiceInput;
     private TextView perceiveTypeWatermark;
     private HorizontalScrollView perceivePhotoScroll;
@@ -1361,19 +1361,20 @@ public class MainActivity extends Activity implements LifecycleOwner {
 
     private void updateComposeMic(int state) {
         if (composeMic == null) return;
+        int color;
+        float alpha;
         if (state == VoiceInput.STATE_RECORDING) {
-            composeMic.setText("REC");
-            composeMic.setTextColor(getColor(R.color.accent));
-            composeMic.setAlpha(1f);
+            color = getColor(R.color.accent);
+            alpha = 1f;
         } else if (state == VoiceInput.STATE_TRANSCRIBING) {
-            composeMic.setText("…");
-            composeMic.setTextColor(getColor(R.color.muted));
-            composeMic.setAlpha(1f);
+            color = getColor(R.color.muted);
+            alpha = 0.55f;
         } else {
-            composeMic.setText("MIC");
-            composeMic.setTextColor(getColor(R.color.ink));
-            composeMic.setAlpha(1f);
+            color = getColor(R.color.ink);
+            alpha = 1f;
         }
+        composeMic.setAlpha(alpha);
+        composeMic.setImageTintList(android.content.res.ColorStateList.valueOf(color));
     }
 
     /** Puts a transcript at the cursor; the agent still runs on its own model. */
