@@ -279,6 +279,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private View homeAppRows;
     private View homeHistoryAction;
     private View homeRecordsAction;
+    private View homeDatabaseAction;
     private View homeIntentWant;
     private View homeIntentPerceive;
     private LinearLayout homeCards;
@@ -495,6 +496,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         homeAppRows = findViewById(R.id.home_bottom_bar);
         homeHistoryAction = findViewById(R.id.home_history_action);
         homeRecordsAction = findViewById(R.id.home_records_action);
+        homeDatabaseAction = findViewById(R.id.home_database_action);
         homeIntentWant = findViewById(R.id.home_intent_want);
         homeIntentPerceive = findViewById(R.id.home_intent_perceive);
         nowDateView = findViewById(R.id.home_now_date);
@@ -1604,6 +1606,60 @@ public class MainActivity extends Activity implements LifecycleOwner {
         PressMotion.attach(perceiveCameraFrame);
         PressMotion.attach(perceiveSend);
         perceiveCameraFrame.setOnClickListener(view -> capturePerceivePhoto());
+        perceivePreview.setOnTouchListener(new View.OnTouchListener() {
+            private float downY;
+            private boolean dragging;
+
+            @Override
+            public boolean onTouch(View view, android.view.MotionEvent event) {
+                if (!perceiving || perceiveClosing) return false;
+                switch (event.getActionMasked()) {
+                    case android.view.MotionEvent.ACTION_DOWN:
+                        downY = event.getRawY();
+                        dragging = false;
+                        return true;
+                    case android.view.MotionEvent.ACTION_MOVE:
+                        float dy = event.getRawY() - downY;
+                        if (dy < -dp(8)) dragging = true;
+                        if (dragging) {
+                            perceiveLayer.animate().cancel();
+                            float offset = Math.min(0f, dy);
+                            perceiveLayer.setTranslationY(offset);
+                            float height = Math.max(1f, perceiveLayer.getHeight());
+                            perceiveLayer.setAlpha(Math.max(0.12f, 1f + offset / height));
+                        }
+                        return true;
+                    case android.view.MotionEvent.ACTION_UP:
+                    case android.view.MotionEvent.ACTION_CANCEL:
+                        float travel = event.getRawY() - downY;
+                        if (dragging && travel < -dp(90)) {
+                            perceiveLayer.animate().cancel();
+                            perceiveLayer.animate()
+                                    .translationY(-Math.max(1, perceiveLayer.getHeight()))
+                                    .alpha(0f)
+                                    .setDuration(200L)
+                                    .withEndAction(() -> {
+                                        perceiveLayer.setTranslationY(0f);
+                                        perceiveLayer.setAlpha(1f);
+                                        closePerceive();
+                                    })
+                                    .start();
+                        } else {
+                            perceiveLayer.animate().cancel();
+                            perceiveLayer.animate()
+                                    .translationY(0f)
+                                    .alpha(1f)
+                                    .setDuration(150L)
+                                    .start();
+                            if (!dragging) capturePerceivePhoto();
+                        }
+                        dragging = false;
+                        return true;
+                    default:
+                        return true;
+                }
+            }
+        });
         perceiveSend.setOnClickListener(view -> submitPerceive());
         perceiveInput.setOnEditorActionListener((view, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEND
@@ -1710,13 +1766,17 @@ public class MainActivity extends Activity implements LifecycleOwner {
         haltHomeRows();
         resetPerceiveField();
         if (perceiveMasthead != null) perceiveMasthead.setVisibility(View.VISIBLE);
-        homeContent.setVisibility(View.GONE);
+        homeContent.animate().cancel();
+        homeContent.setVisibility(View.VISIBLE);
+        homeContent.setAlpha(1f);
+        homeContent.animate().alpha(0f).setDuration(180L).start();
         setAlpha(homePosterTitle, 0f);
         resetHomeExitTransforms();
         perceiveLayer.animate().cancel();
         perceiveLayer.setVisibility(View.VISIBLE);
-        perceiveLayer.setAlpha(1f);
+        perceiveLayer.setAlpha(0f);
         perceiveLayer.setTranslationY(0f);
+        perceiveLayer.animate().alpha(1f).setDuration(220L).start();
         perceiveLayer.post(() -> {
             if (!perceiving) return;
             positionPerceiveCamera();
@@ -2093,6 +2153,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         perceiveLayer.animate().cancel();
         perceiveLayer.setVisibility(View.GONE);
         perceiveLayer.setAlpha(1f);
+        perceiveLayer.setTranslationY(0f);
         resetPerceiveField();
         showHomeInstant();
         perceiveClosing = false;
@@ -2428,6 +2489,10 @@ public class MainActivity extends Activity implements LifecycleOwner {
         if (homeRecordsAction != null) {
             PressMotion.attach(homeRecordsAction, 0.985f, 0.6f);
             homeRecordsAction.setOnClickListener(view -> openReportArchive());
+        }
+        if (homeDatabaseAction != null) {
+            PressMotion.attach(homeDatabaseAction, 0.985f, 0.6f);
+            homeDatabaseAction.setOnClickListener(view -> openDatabase());
         }
         mainHandler.removeCallbacks(clockRunnable);
         mainHandler.post(clockRunnable);
@@ -2900,6 +2965,11 @@ public class MainActivity extends Activity implements LifecycleOwner {
             miniAppHost.setVisibility(View.GONE);
         }
         openTask(task);
+    }
+
+    private void openDatabase() {
+        showInternalPage(MiniApps.createDatabase(this, this::closeMiniApp),
+                this::closeMiniApp);
     }
 
     /** One list for every user-visible report, reply, approval, form and notice. */

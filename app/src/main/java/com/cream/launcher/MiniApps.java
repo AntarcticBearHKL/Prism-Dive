@@ -233,6 +233,51 @@ public final class MiniApps {
         return root;
     }
 
+    /** A placeholder for the RAG memory store; intentionally empty for now. */
+    public static View createDatabase(Activity activity, Runnable onBack) {
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(activity.getColor(R.color.cream));
+        root.setPadding(dp(activity, 20), 0, dp(activity, 20), 0);
+
+        LinearLayout bar = row(activity);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(0, dp(activity, 16), 0, dp(activity, 12));
+        TextView back = label(activity, "BACK", 10, Fonts.bold(), activity.getColor(R.color.muted));
+        back.setLetterSpacing(0.18f);
+        back.setGravity(Gravity.CENTER_VERTICAL);
+        back.setClickable(true);
+        PressMotion.attach(back);
+        back.setOnClickListener(view -> onBack.run());
+        bar.addView(back, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        View spacer = new View(activity);
+        bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView title = label(activity, "DATABASE", 10, Fonts.bold(),
+                activity.getColor(R.color.ink_soft));
+        title.setLetterSpacing(0.16f);
+        title.setGravity(Gravity.END);
+        bar.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(bar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(line(activity), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1)));
+
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(0, dp(activity, 4), 0, 0);
+        root.addView(body, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        addEmpty(activity, body, "EMPTY");
+        TextView hint = label(activity, "RAG memory will live here.", 12,
+                Fonts.regular(), activity.getColor(R.color.muted));
+        hint.setPadding(0, dp(activity, 10), 0, 0);
+        body.addView(hint, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return root;
+    }
+
     /** The report log: every reply, report, approval, form and notice in one list. */
     public static View createReportLog(Activity activity, List<ReportEntry> entries,
                                        Runnable onBack) {

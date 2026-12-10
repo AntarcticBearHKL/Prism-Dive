@@ -258,18 +258,15 @@
                     android:textColor="@color/accent"
                     android:textSize="9sp" />
 
-                <LinearLayout
+                <FrameLayout
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:baselineAligned="false"
-                    android:orientation="horizontal"
+                    android:layout_height="64dp"
                     android:paddingTop="2dp">
 
                     <LinearLayout
                         android:id="@+id/home_intent_want"
-                        android:layout_width="0dp"
-                        android:layout_height="60dp"
-                        android:layout_weight="1"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
                         android:background="@drawable/deck_action_line_bg"
                         android:clickable="true"
                         android:focusable="true"
@@ -300,17 +297,11 @@
                             android:textSize="8sp" />
                     </LinearLayout>
 
-                    <View
-                        android:layout_width="1dp"
-                        android:layout_height="28dp"
-                        android:layout_gravity="center_vertical"
-                        android:background="@color/line" />
-
                     <LinearLayout
                         android:id="@+id/home_intent_perceive"
-                        android:layout_width="0dp"
-                        android:layout_height="60dp"
-                        android:layout_weight="1"
+                        android:layout_width="44dp"
+                        android:layout_height="match_parent"
+                        android:layout_gravity="start"
                         android:background="@drawable/deck_action_line_bg"
                         android:clickable="true"
                         android:focusable="true"
@@ -322,35 +313,33 @@
                             android:layout_height="wrap_content"
                             android:fontFamily="@font/alibaba_puhuiti_bold"
                             android:includeFontPadding="false"
-                            android:letterSpacing="-0.02"
-                            android:maxLines="1"
+                            android:letterSpacing="0.18"
+                            android:rotation="-90"
+                            android:singleLine="true"
                             android:text="PERCEIVE"
-                            android:textColor="@color/ink"
-                            android:textSize="17sp" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="3dp"
-                            android:fontFamily="@font/alibaba_puhuiti_bold"
-                            android:includeFontPadding="false"
-                            android:letterSpacing="0.16"
-                            android:maxLines="1"
-                            android:text="OPEN CAMERA"
                             android:textColor="@color/muted"
-                            android:textSize="8sp" />
+                            android:textSize="9sp" />
                     </LinearLayout>
 
                     <View
                         android:layout_width="1dp"
-                        android:layout_height="28dp"
-                        android:layout_gravity="center_vertical"
+                        android:layout_height="30dp"
+                        android:layout_gravity="start|center_vertical"
+                        android:layout_marginStart="44dp"
                         android:background="@color/line" />
+                </FrameLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:baselineAligned="false"
+                    android:orientation="horizontal"
+                    android:paddingTop="2dp">
 
                     <LinearLayout
                         android:id="@+id/home_history_action"
                         android:layout_width="0dp"
-                        android:layout_height="60dp"
+                        android:layout_height="match_parent"
                         android:layout_weight="1"
                         android:background="@drawable/deck_action_line_bg"
                         android:clickable="true"
@@ -363,35 +352,35 @@
                             android:layout_height="wrap_content"
                             android:fontFamily="@font/alibaba_puhuiti_bold"
                             android:includeFontPadding="false"
-                            android:letterSpacing="-0.02"
+                            android:letterSpacing="0.1"
                             android:maxLines="1"
                             android:text="HISTORY"
                             android:textColor="@color/ink"
-                            android:textSize="17sp" />
+                            android:textSize="10sp" />
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="3dp"
+                            android:layout_marginTop="2dp"
                             android:fontFamily="@font/alibaba_puhuiti_bold"
                             android:includeFontPadding="false"
-                            android:letterSpacing="0.16"
+                            android:letterSpacing="0.14"
                             android:maxLines="1"
                             android:text="AGENT TRACE"
                             android:textColor="@color/muted"
-                            android:textSize="8sp" />
+                            android:textSize="7sp" />
                     </LinearLayout>
 
                     <View
                         android:layout_width="1dp"
-                        android:layout_height="28dp"
+                        android:layout_height="22dp"
                         android:layout_gravity="center_vertical"
                         android:background="@color/line" />
 
                     <LinearLayout
                         android:id="@+id/home_records_action"
                         android:layout_width="0dp"
-                        android:layout_height="60dp"
+                        android:layout_height="match_parent"
                         android:layout_weight="1"
                         android:background="@drawable/deck_action_line_bg"
                         android:clickable="true"
@@ -404,23 +393,64 @@
                             android:layout_height="wrap_content"
                             android:fontFamily="@font/alibaba_puhuiti_bold"
                             android:includeFontPadding="false"
-                            android:letterSpacing="-0.02"
+                            android:letterSpacing="0.1"
                             android:maxLines="1"
                             android:text="RECORDS"
                             android:textColor="@color/ink"
-                            android:textSize="17sp" />
+                            android:textSize="10sp" />
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="3dp"
+                            android:layout_marginTop="2dp"
                             android:fontFamily="@font/alibaba_puhuiti_bold"
                             android:includeFontPadding="false"
-                            android:letterSpacing="0.16"
+                            android:letterSpacing="0.14"
                             android:maxLines="1"
                             android:text="REPORT LOG"
                             android:textColor="@color/muted"
-                            android:textSize="8sp" />
+                            android:textSize="7sp" />
+                    </LinearLayout>
+
+                    <View
+                        android:layout_width="1dp"
+                        android:layout_height="22dp"
+                        android:layout_gravity="center_vertical"
+                        android:background="@color/line" />
+
+                    <LinearLayout
+                        android:id="@+id/home_database_action"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:background="@drawable/deck_action_line_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="@font/alibaba_puhuiti_bold"
+                            android:includeFontPadding="false"
+                            android:letterSpacing="0.1"
+                            android:maxLines="1"
+                            android:text="DATABASE"
+                            android:textColor="@color/ink"
+                            android:textSize="10sp" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:fontFamily="@font/alibaba_puhuiti_bold"
+                            android:includeFontPadding="false"
+                            android:letterSpacing="0.14"
+                            android:maxLines="1"
+                            android:text="MEMORY"
+                            android:textColor="@color/muted"
+                            android:textSize="7sp" />
                     </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
