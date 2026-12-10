@@ -233,7 +233,13 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private TextView composeTypeWatermark;
     private TextView composeSend;
     private ImageView composeMic;
+    private View composeVoice;
+    private LoadingDotsView composeMicDots;
+    private View homeVoice;
+    private ImageView homeVoiceIcon;
+    private LoadingDotsView homeVoiceDots;
     private VoiceInput voiceInput;
+    private VoiceInput homeVoiceInput;
     private TextView perceiveTypeWatermark;
     private HorizontalScrollView perceivePhotoScroll;
     private LinearLayout perceivePhotoStrip;
@@ -487,6 +493,11 @@ public class MainActivity extends Activity implements LifecycleOwner {
         composeTypeWatermark = findViewById(R.id.compose_type_watermark);
         composeSend = findViewById(R.id.compose_send);
         composeMic = findViewById(R.id.compose_mic);
+        composeVoice = findViewById(R.id.compose_voice);
+        composeMicDots = findViewById(R.id.compose_mic_dots);
+        homeVoice = findViewById(R.id.home_voice);
+        homeVoiceIcon = findViewById(R.id.home_voice_icon);
+        homeVoiceDots = findViewById(R.id.home_voice_dots);
         voiceInput = new VoiceInput(this, new VoiceInput.Listener() {
             @Override
             public void onState(int state) {
@@ -496,6 +507,25 @@ public class MainActivity extends Activity implements LifecycleOwner {
             @Override
             public void onTranscript(String text) {
                 insertVoiceText(text);
+            }
+
+            @Override
+            public void onError(String message) {
+                if (message != null && !message.isEmpty()) {
+                    Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        homeVoiceInput = new VoiceInput(this, new VoiceInput.Listener() {
+            @Override
+            public void onState(int state) {
+                updateHomeVoice(state);
+            }
+
+            @Override
+            public void onTranscript(String text) {
+                if (isFinishing() || isDestroyed()) return;
+                if (text != null && !text.isEmpty()) createTask(text);
             }
 
             @Override
@@ -617,7 +647,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
             // instead of resizing the page.
             int micBottom = ime.bottom > 0
                     ? Math.max(0, ime.bottom - navBottom) + dp(20) : dp(20);
-            if (composeMic != null) setBottomMargin(composeMic, micBottom);
+            if (composeVoice != null) setBottomMargin(composeVoice, micBottom);
             return windowInsets;
         });
         ViewCompat.requestApplyInsets(root);
@@ -1361,26 +1391,41 @@ public class MainActivity extends Activity implements LifecycleOwner {
 
     private void updateComposeMic(int state) {
         if (composeMic == null) return;
-        int color;
-        float alpha;
-        float scale;
-        if (state == VoiceInput.STATE_RECORDING) {
-            color = getColor(R.color.accent);
-            alpha = 1f;
-            scale = 1.12f;
-        } else if (state == VoiceInput.STATE_TRANSCRIBING) {
-            color = getColor(R.color.muted);
-            alpha = 0.55f;
-            scale = 1f;
-        } else {
-            color = getColor(R.color.accent);
-            alpha = 1f;
-            scale = 1f;
+        if (state == VoiceInput.STATE_TRANSCRIBING) {
+            composeMic.setVisibility(View.GONE);
+            if (composeMicDots != null) {
+                composeMicDots.setVisibility(View.VISIBLE);
+                composeMicDots.start();
+            }
+            return;
         }
-        composeMic.setAlpha(alpha);
+        if (composeMicDots != null) {
+            composeMicDots.stop();
+            composeMicDots.setVisibility(View.GONE);
+        }
+        composeMic.setVisibility(View.VISIBLE);
+        float scale = state == VoiceInput.STATE_RECORDING ? 1.12f : 1f;
+        composeMic.setAlpha(1f);
         composeMic.setScaleX(scale);
         composeMic.setScaleY(scale);
-        composeMic.setImageTintList(android.content.res.ColorStateList.valueOf(color));
+        composeMic.setImageTintList(
+                android.content.res.ColorStateList.valueOf(getColor(R.color.accent)));
+    }
+
+    private void updateHomeVoice(int state) {
+        if (homeVoiceIcon == null || homeVoiceDots == null) return;
+        if (state == VoiceInput.STATE_TRANSCRIBING) {
+            homeVoiceIcon.setVisibility(View.GONE);
+            homeVoiceDots.setVisibility(View.VISIBLE);
+            homeVoiceDots.start();
+            return;
+        }
+        homeVoiceDots.stop();
+        homeVoiceDots.setVisibility(View.GONE);
+        homeVoiceIcon.setVisibility(View.VISIBLE);
+        float scale = state == VoiceInput.STATE_RECORDING ? 1.12f : 1f;
+        homeVoiceIcon.setScaleX(scale);
+        homeVoiceIcon.setScaleY(scale);
     }
 
     /** Puts a transcript at the cursor; the agent still runs on its own model. */
@@ -2560,7 +2605,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         if (requestCode == REQUEST_AUDIO_PERMISSION) {
             if (grantResults.length > 0
                     && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                Toast.makeText(this, "权限已开启，按住 MIC 说话", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "权限已开启，按住麦克风说话", Toast.LENGTH_SHORT).show();
             } else {
                 Toast.makeText(this, "没有麦克风权限", Toast.LENGTH_SHORT).show();
             }
@@ -2643,6 +2688,37 @@ public class MainActivity extends Activity implements LifecycleOwner {
     }
 
     private void setupHomeAppRows() {
+        if (homeVoice != null) {
+            homeVoice.setOnTouchListener((view, event) -> {
+                switch (event.getActionMasked()) {
+                    case android.view.MotionEvent.ACTION_DOWN:
+                        if (composing || perceiving || toolsOpen || openTask != null
+                                || surfaceFullOpen || root == null
+                                || root.getProgress() > 0.01f || homeVoiceInput == null) {
+                            return false;
+                        }
+                        if (homeVoiceInput.getState() != VoiceInput.STATE_IDLE) return true;
+                        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                                != PackageManager.PERMISSION_GRANTED) {
+                            requestPermissions(
+                                    new String[]{android.Manifest.permission.RECORD_AUDIO},
+                                    REQUEST_AUDIO_PERMISSION);
+                            return true;
+                        }
+                        if (!homeVoiceInput.start()) {
+                            Toast.makeText(this, "麦克风不可用", Toast.LENGTH_SHORT).show();
+                            return true;
+                        }
+                        return true;
+                    case android.view.MotionEvent.ACTION_UP:
+                    case android.view.MotionEvent.ACTION_CANCEL:
+                        if (homeVoiceInput != null) homeVoiceInput.stopAndTranscribe();
+                        return true;
+                    default:
+                        return true;
+                }
+            });
+        }
         if (homeIntentWant != null) {
             PressMotion.attach(homeIntentWant, 0.985f, 0.6f);
             homeIntentWant.setOnClickListener(view -> openWishFlow(null));
@@ -5679,6 +5755,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         }
         mainHandler.removeCallbacks(clockRunnable);
         if (voiceInput != null && voiceInput.isRecording()) voiceInput.cancel();
+        if (homeVoiceInput != null && homeVoiceInput.isRecording()) homeVoiceInput.cancel();
         if (perceiving) stopPerceiveCamera();
         stopWishTicker();
         stopPerceiveTicker();
