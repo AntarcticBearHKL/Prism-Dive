@@ -247,20 +247,9 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="@font/alibaba_puhuiti_bold"
-                    android:includeFontPadding="false"
-                    android:letterSpacing="0.24"
-                    android:paddingBottom="2dp"
-                    android:text="INTENT"
-                    android:textColor="@color/accent"
-                    android:textSize="9sp" />
-
                 <FrameLayout
                     android:layout_width="match_parent"
-                    android:layout_height="64dp"
+                    android:layout_height="78dp"
                     android:paddingTop="2dp">
 
                     <LinearLayout
@@ -282,19 +271,19 @@
                             android:maxLines="1"
                             android:text="WANT"
                             android:textColor="@color/ink"
-                            android:textSize="17sp" />
+                            android:textSize="24sp" />
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="3dp"
+                            android:layout_marginTop="4dp"
                             android:fontFamily="@font/alibaba_puhuiti_bold"
                             android:includeFontPadding="false"
                             android:letterSpacing="0.16"
                             android:maxLines="1"
                             android:text="TYPE A WISH"
                             android:textColor="@color/muted"
-                            android:textSize="8sp" />
+                            android:textSize="9sp" />
                     </LinearLayout>
                 </FrameLayout>
 

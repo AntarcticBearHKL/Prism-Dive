@@ -17,7 +17,9 @@ public final class VerticalMastheadView extends View {
     private final float baseSizePx;
     private final int inkColor;
     private final int accentColor;
+    private final int mutedColor;
     private final String text = "I PERCEIVE.";
+    private boolean muted;
 
     public VerticalMastheadView(Context context) {
         this(context, null);
@@ -36,8 +38,15 @@ public final class VerticalMastheadView extends View {
         paint.setTextAlign(Paint.Align.LEFT);
         inkColor = context.getColor(R.color.ink);
         accentColor = context.getColor(R.color.accent);
+        mutedColor = context.getColor(R.color.muted);
         paint.setColor(accentColor);
         paint.setLetterSpacing(0f);
+    }
+
+    /** Draws the whole masthead in the muted gray used for the inactive state. */
+    public void setMuted(boolean muted) {
+        this.muted = muted;
+        invalidate();
     }
 
     public float getMastheadTextSize() {
@@ -77,7 +86,7 @@ public final class VerticalMastheadView extends View {
         for (int i = 0; i < text.length(); i++) {
             String glyph = String.valueOf(text.charAt(i));
             boolean ink = i == 0 || i == text.length() - 1;
-            paint.setColor(ink ? inkColor : accentColor);
+            paint.setColor(muted ? mutedColor : (ink ? inkColor : accentColor));
             canvas.drawText(glyph, x, baseline, paint);
             x += paint.measureText(glyph);
         }

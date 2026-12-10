@@ -201,7 +201,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private int lastNotificationCount;
     private View composeLayer;
     private LinearLayout composePanel;
-    private View composePerceive;
+    private VerticalMastheadView composePerceive;
     private TextView composeHero;
     private EditText composeInput;
     private FrameLayout transitionLayer;
@@ -467,6 +467,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         composeLayer = findViewById(R.id.compose_layer);
         composePanel = findViewById(R.id.compose_panel);
         composePerceive = findViewById(R.id.compose_perceive);
+        composePerceive.setMuted(true);
         composeHero = findViewById(R.id.compose_hero);
         composeInput = findViewById(R.id.compose_input);
         perceiveLayer = findViewById(R.id.perceive_layer);
