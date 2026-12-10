@@ -613,6 +613,11 @@ public class MainActivity extends Activity implements LifecycleOwner {
             setBottomMargin(agentPageHost, agentBottom);
             setBottomMargin(toolsLayer, navBottom);
             setBottomMargin(composeLayer, navBottom);
+            // The keyboard floats over the page, so lift the mic above it
+            // instead of resizing the page.
+            int micBottom = ime.bottom > 0
+                    ? Math.max(0, ime.bottom - navBottom) + dp(20) : dp(20);
+            if (composeMic != null) setBottomMargin(composeMic, micBottom);
             return windowInsets;
         });
         ViewCompat.requestApplyInsets(root);
@@ -1342,7 +1347,6 @@ public class MainActivity extends Activity implements LifecycleOwner {
                             Toast.makeText(this, "麦克风不可用", Toast.LENGTH_SHORT).show();
                             return true;
                         }
-                        hideKeyboard(composeInput);
                         return true;
                     case android.view.MotionEvent.ACTION_UP:
                     case android.view.MotionEvent.ACTION_CANCEL:
@@ -1362,12 +1366,12 @@ public class MainActivity extends Activity implements LifecycleOwner {
             composeMic.setTextColor(getColor(R.color.accent));
             composeMic.setAlpha(1f);
         } else if (state == VoiceInput.STATE_TRANSCRIBING) {
-            composeMic.setText("···");
-            composeMic.setTextColor(getColor(R.color.accent));
-            composeMic.setAlpha(0.7f);
+            composeMic.setText("…");
+            composeMic.setTextColor(getColor(R.color.muted));
+            composeMic.setAlpha(1f);
         } else {
             composeMic.setText("MIC");
-            composeMic.setTextColor(getColor(R.color.muted));
+            composeMic.setTextColor(getColor(R.color.ink));
             composeMic.setAlpha(1f);
         }
     }
