@@ -150,7 +150,7 @@
                 android:layout_height="match_parent"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/voice_input"
-                android:padding="12dp"
+                android:padding="8dp"
                 android:src="@drawable/ic_mic"
                 android:tint="@color/accent" />
 
