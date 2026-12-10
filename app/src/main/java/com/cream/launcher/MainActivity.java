@@ -145,6 +145,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private static final int REQUEST_CAMERA_PERMISSION = 6101;
     private static final int REQUEST_LOCATION_PERMISSION = 6102;
     private static final int REQUEST_NOTIFICATION_PERMISSION = 6103;
+    private static final int REQUEST_AUDIO_PERMISSION = 6104;
     private static final int REQUEST_CAPTURE_PHOTO = 6102;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService appLoader = Executors.newSingleThreadExecutor();
@@ -231,6 +232,8 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private TextView perceiveSend;
     private TextView composeTypeWatermark;
     private TextView composeSend;
+    private TextView composeMic;
+    private VoiceInput voiceInput;
     private TextView perceiveTypeWatermark;
     private HorizontalScrollView perceivePhotoScroll;
     private LinearLayout perceivePhotoStrip;
@@ -483,6 +486,25 @@ public class MainActivity extends Activity implements LifecycleOwner {
         perceiveSend = findViewById(R.id.perceive_send);
         composeTypeWatermark = findViewById(R.id.compose_type_watermark);
         composeSend = findViewById(R.id.compose_send);
+        composeMic = findViewById(R.id.compose_mic);
+        voiceInput = new VoiceInput(this, new VoiceInput.Listener() {
+            @Override
+            public void onState(int state) {
+                updateComposeMic(state);
+            }
+
+            @Override
+            public void onTranscript(String text) {
+                insertVoiceText(text);
+            }
+
+            @Override
+            public void onError(String message) {
+                if (message != null && !message.isEmpty()) {
+                    Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
         perceiveTypeWatermark = findViewById(R.id.perceive_type_watermark);
         perceivePhotoScroll = findViewById(R.id.perceive_photo_scroll);
         perceivePhotoStrip = findViewById(R.id.perceive_photo_strip);
@@ -1301,6 +1323,79 @@ public class MainActivity extends Activity implements LifecycleOwner {
             PressMotion.attach(composeSend);
             composeSend.setOnClickListener(view -> submitCompose());
         }
+        if (composeMic != null) {
+            composeMic.setOnTouchListener((view, event) -> {
+                switch (event.getActionMasked()) {
+                    case android.view.MotionEvent.ACTION_DOWN:
+                        if (!composing || perceiving || perceiveClosing || wishClosing
+                                || voiceInput == null) {
+                            return false;
+                        }
+                        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                                != PackageManager.PERMISSION_GRANTED) {
+                            requestPermissions(
+                                    new String[]{android.Manifest.permission.RECORD_AUDIO},
+                                    REQUEST_AUDIO_PERMISSION);
+                            return true;
+                        }
+                        if (!voiceInput.start()) {
+                            Toast.makeText(this, "麦克风不可用", Toast.LENGTH_SHORT).show();
+                            return true;
+                        }
+                        hideKeyboard(composeInput);
+                        return true;
+                    case android.view.MotionEvent.ACTION_UP:
+                    case android.view.MotionEvent.ACTION_CANCEL:
+                        if (voiceInput != null) voiceInput.stopAndTranscribe();
+                        return true;
+                    default:
+                        return true;
+                }
+            });
+        }
+    }
+
+    private void updateComposeMic(int state) {
+        if (composeMic == null) return;
+        if (state == VoiceInput.STATE_RECORDING) {
+            composeMic.setText("REC");
+            composeMic.setTextColor(getColor(R.color.accent));
+            composeMic.setAlpha(1f);
+        } else if (state == VoiceInput.STATE_TRANSCRIBING) {
+            composeMic.setText("···");
+            composeMic.setTextColor(getColor(R.color.accent));
+            composeMic.setAlpha(0.7f);
+        } else {
+            composeMic.setText("MIC");
+            composeMic.setTextColor(getColor(R.color.muted));
+            composeMic.setAlpha(1f);
+        }
+    }
+
+    /** Puts a transcript at the cursor; the agent still runs on its own model. */
+    private void insertVoiceText(String text) {
+        if (!composing || composeInput == null || text == null || text.isEmpty()) return;
+        Editable editable = composeInput.getText();
+        int start = Math.max(0, composeInput.getSelectionStart());
+        int end = Math.max(0, composeInput.getSelectionEnd());
+        if (start > end) {
+            int swap = start;
+            start = end;
+            end = swap;
+        }
+        start = Math.min(start, editable.length());
+        end = Math.min(Math.max(end, start), editable.length());
+        String insert = text;
+        if (start > 0 && !Character.isWhitespace(editable.charAt(start - 1))
+                && !insert.startsWith(" ")) {
+            insert = " " + insert;
+        }
+        editable.replace(start, end, insert);
+        composeInput.setSelection(Math.min(editable.length(), start + insert.length()));
+        composeInput.requestFocus();
+        composeInput.post(() -> {
+            if (composing && !perceiving) showKeyboard(composeInput);
+        });
     }
 
     private void bindTypeWatermark(EditText input, View watermark) {
@@ -2449,6 +2544,15 @@ public class MainActivity extends Activity implements LifecycleOwner {
             return;
         }
         if (requestCode == REQUEST_NOTIFICATION_PERMISSION) {
+            return;
+        }
+        if (requestCode == REQUEST_AUDIO_PERMISSION) {
+            if (grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                Toast.makeText(this, "权限已开启，按住 MIC 说话", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "没有麦克风权限", Toast.LENGTH_SHORT).show();
+            }
             return;
         }
         if (requestCode != REQUEST_CAMERA_PERMISSION) return;
@@ -4663,6 +4767,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private void closeCompose() {
         if (!composing || wishClosing) return;
         wishClosing = true;
+        if (voiceInput != null) voiceInput.cancel();
         composing = false;
         perceiveFromCompose = false;
         updateSystemGestureExclusion();
@@ -5562,6 +5667,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
             updateSystemGestureExclusion();
         }
         mainHandler.removeCallbacks(clockRunnable);
+        if (voiceInput != null && voiceInput.isRecording()) voiceInput.cancel();
         if (perceiving) stopPerceiveCamera();
         stopWishTicker();
         stopPerceiveTicker();
