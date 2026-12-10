@@ -4930,7 +4930,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
                         entry.put("updated", System.currentTimeMillis());
                         if (task.controller != null) {
                             entry.put("session", task.controller.getSessionId());
-                            entry.put("messages", task.controller.snapshotMessages());
+                            entry.put("messages", task.snapshotMessages());
                         }
                         threads.put(entry);
                     } catch (Exception ignored) {
@@ -5703,6 +5703,11 @@ public class MainActivity extends Activity implements LifecycleOwner {
             this.row = row;
             this.titleView = titleView;
             this.excerptView = excerptView;
+        }
+
+        JSONArray snapshotMessages() {
+            if (!messagesRestored && pendingMessages != null) return pendingMessages;
+            return controller == null ? new JSONArray() : controller.snapshotMessages();
         }
     }
 }
