@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="cream">#FFFAF2</color>
-    <color name="cream_sheet">#FFFCF7</color>
-    <color name="surface">#FFFBF5</color>
+    <color name="cream">#FFFFFA</color>
+    <color name="cream_sheet">#FFFEFB</color>
+    <color name="surface">#FFFEFC</color>
     <color name="white">#FFFFFFFF</color>
 
     <color name="ink">#2B261C</color>
