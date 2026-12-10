@@ -60,7 +60,35 @@ final class MarkdownRenderer {
 
     private static String normalize(String markdown) {
         if (markdown == null || markdown.isEmpty()) return "";
-        return normalizeCjkBold(normalizeInlineMath(markdown));
+        return normalizeCjkBold(normalizeInlineMath(unescapeLines(markdown)));
+    }
+
+    /**
+     * Tool arguments sometimes carry double-escaped newlines, which would
+     * otherwise be printed as a literal "\n". Restore them outside fenced
+     * code so code samples keep their backslashes.
+     */
+    private static String unescapeLines(String markdown) {
+        if (markdown.indexOf("\\n") < 0 && markdown.indexOf("\\r") < 0) {
+            return markdown;
+        }
+        String[] lines = markdown.split("\n", -1);
+        StringBuilder out = new StringBuilder(markdown.length() + 32);
+        boolean fenced = false;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            String trimmed = line.trim();
+            if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+                fenced = !fenced;
+                out.append(line);
+            } else if (fenced) {
+                out.append(line);
+            } else {
+                out.append(RichText.unescapeLines(line));
+            }
+            if (i < lines.length - 1) out.append('\n');
+        }
+        return out.toString();
     }
 
     /** Converts MathJax-style single-dollar inline math to Markwon's $$ form. */

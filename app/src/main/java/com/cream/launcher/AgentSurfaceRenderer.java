@@ -762,7 +762,7 @@ public final class AgentSurfaceRenderer {
 
     private TextView text(String value, float sizeSp, int color) {
         TextView view = new TextView(activity);
-        view.setText(value == null ? "" : value);
+        view.setText(RichText.unescapeLines(value));
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
         view.setTextColor(color);
         view.setIncludeFontPadding(false);

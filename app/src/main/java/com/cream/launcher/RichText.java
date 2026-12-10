@@ -8,7 +8,7 @@ final class RichText {
 
     static String excerpt(String markdown, int max) {
         if (markdown == null) return "";
-        String plain = markdown;
+        String plain = unescapeLines(markdown);
         plain = plain.replaceAll("(?s)```.*?```", " ");
         plain = plain.replaceAll("!\\[([^\\]]*)\\]\\([^)]*\\)", "$1");
         plain = plain.replaceAll("\\[([^\\]]+)\\]\\([^)]*\\)", "$1");
@@ -30,5 +30,23 @@ final class RichText {
         String result = plain.substring(0, cut).trim();
         if (plain.length() > cut) result += "…";
         return result;
+    }
+
+    /**
+     * Some model replies double-escape newlines inside tool arguments, so a
+     * stored card contains a literal "\n" instead of a line break. Restore
+     * the escapes for display.
+     */
+    static String unescapeLines(String text) {
+        if (text == null || text.isEmpty()) return "";
+        if (text.indexOf("\\n") < 0 && text.indexOf("\\r") < 0
+                && text.indexOf("\\t") < 0) {
+            return text;
+        }
+        return text
+                .replace("\\r\\n", "\n")
+                .replace("\\n", "\n")
+                .replace("\\r", "\n")
+                .replace("\\t", "\t");
     }
 }
