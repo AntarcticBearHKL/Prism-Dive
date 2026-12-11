@@ -243,6 +243,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private View homeReferenceAction;
     private View homeOpenAction;
     private View homeArchiveAction;
+    private View homeSurfaceActions;
     private ImageView homeReferenceIcon;
     private ImageView composeReferenceIcon;
     private AgentSurface currentHomeSurface;
@@ -513,6 +514,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         homeReferenceAction = findViewById(R.id.home_reference_action);
         homeOpenAction = findViewById(R.id.home_open_action);
         homeArchiveAction = findViewById(R.id.home_archive_action);
+        homeSurfaceActions = findViewById(R.id.home_surface_actions);
         homeReferenceIcon = findViewById(R.id.home_reference_icon);
         composeReferenceIcon = findViewById(R.id.compose_reference_icon);
         voiceInput = new VoiceInput(this, new VoiceInput.Listener() {
@@ -2946,10 +2948,13 @@ public class MainActivity extends Activity implements LifecycleOwner {
             }
         }
         boolean enabled = count > 0;
+        if (homeSurfaceActions != null) {
+            homeSurfaceActions.setVisibility(enabled ? View.VISIBLE : View.INVISIBLE);
+        }
         for (View action : new View[]{homeReferenceAction, homeOpenAction, homeArchiveAction}) {
             if (action == null) continue;
             action.setEnabled(enabled);
-            action.setAlpha(enabled ? 1f : 0.35f);
+            action.setAlpha(1f);
         }
     }
 
