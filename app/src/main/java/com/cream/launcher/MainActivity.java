@@ -241,6 +241,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private SurfaceDotsView homePagerDots;
     private TextView homePagerCount;
     private View homeReferenceAction;
+    private View homeOpenAction;
     private View homeArchiveAction;
     private ImageView homeReferenceIcon;
     private ImageView composeReferenceIcon;
@@ -510,6 +511,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         homePagerDots = findViewById(R.id.home_pager_dots);
         homePagerCount = findViewById(R.id.home_pager_count);
         homeReferenceAction = findViewById(R.id.home_reference_action);
+        homeOpenAction = findViewById(R.id.home_open_action);
         homeArchiveAction = findViewById(R.id.home_archive_action);
         homeReferenceIcon = findViewById(R.id.home_reference_icon);
         composeReferenceIcon = findViewById(R.id.compose_reference_icon);
@@ -2758,6 +2760,10 @@ public class MainActivity extends Activity implements LifecycleOwner {
             PressMotion.attach(homeArchiveAction, 0.985f, 0.6f);
             homeArchiveAction.setOnClickListener(view -> archiveCurrentSurface());
         }
+        if (homeOpenAction != null) {
+            PressMotion.attach(homeOpenAction, 0.985f, 0.6f);
+            homeOpenAction.setOnClickListener(view -> openCurrentSurface());
+        }
         if (homeReferenceIcon != null) {
             homeReferenceIcon.setOnClickListener(view -> openReferencedSurface());
         }
@@ -2940,7 +2946,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
             }
         }
         boolean enabled = count > 0;
-        for (View action : new View[]{homeReferenceAction, homeArchiveAction}) {
+        for (View action : new View[]{homeReferenceAction, homeOpenAction, homeArchiveAction}) {
             if (action == null) continue;
             action.setEnabled(enabled);
             action.setAlpha(enabled ? 1f : 0.35f);
@@ -2956,6 +2962,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         referenceContext = buildReferenceContext(surface, notice);
         referencedSurfaceId = surface.id;
         updateReferenceIndicators();
+        if (notice == null) flyReferenceIcon();
         if (notice != null) {
             String seed = "用户引用了一条通知。\n应用：" + notice.appLabel
                     + (notice.title == null || notice.title.isEmpty()
@@ -3015,6 +3022,76 @@ public class MainActivity extends Activity implements LifecycleOwner {
         if (referencedSurfaceId.isEmpty() || surfaceStore == null) return;
         AgentSurface surface = surfaceStore.get(referencedSurfaceId);
         if (surface != null) openSurfaceFullPage(surface);
+    }
+
+    private void openCurrentSurface() {
+        AgentSurface surface = currentHomeSurface;
+        if (surface == null) return;
+        NotificationCenter.Item notice = notificationSurfaces.get(surface.id);
+        if (notice != null) {
+            openNotificationItem(notice);
+            return;
+        }
+        openSurfaceFullPage(surface);
+    }
+
+    /** The report icon peels off the stage and flies down to the WANT dock. */
+    private void flyReferenceIcon() {
+        if (root == null || homeReferenceIcon == null) return;
+        homeReferenceIcon.setVisibility(View.INVISIBLE);
+        View old = root.findViewWithTag("reference-flight");
+        if (old != null) root.removeView(old);
+
+        int size = dp(40);
+        ImageView flying = new ImageView(this);
+        flying.setTag("reference-flight");
+        flying.setImageResource(R.drawable.ic_report);
+        flying.setImageTintList(android.content.res.ColorStateList.valueOf(
+                getColor(R.color.accent)));
+        flying.setAlpha(0f);
+        flying.setRotation(-30f);
+        flying.setScaleX(0.5f);
+        flying.setScaleY(0.5f);
+        root.addView(flying, new FrameLayout.LayoutParams(size, size));
+
+        int[] rootLoc = new int[2];
+        root.getLocationInWindow(rootLoc);
+        int[] iconLoc = new int[2];
+        homeReferenceIcon.getLocationInWindow(iconLoc);
+        int[] stageLoc = new int[2];
+        if (homeTaskList != null) {
+            homeTaskList.getLocationInWindow(stageLoc);
+        } else {
+            stageLoc[0] = rootLoc[0];
+            stageLoc[1] = rootLoc[1] + dp(90);
+        }
+
+        float endX = iconLoc[0] - rootLoc[0]
+                + (homeReferenceIcon.getWidth() - size) / 2f;
+        float endY = iconLoc[1] - rootLoc[1]
+                + (homeReferenceIcon.getHeight() - size) / 2f;
+        float startX = root.getWidth() / 2f - size / 2f;
+        float startY = Math.max(0, stageLoc[1] - rootLoc[1] + dp(8));
+
+        flying.setX(startX);
+        flying.setY(startY);
+        flying.animate()
+                .x(endX)
+                .y(endY)
+                .alpha(1f)
+                .rotation(-12f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(460L)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .withEndAction(() -> {
+                    root.removeView(flying);
+                    if (homeReferenceIcon != null) {
+                        homeReferenceIcon.setVisibility(referenceContext.isEmpty()
+                                ? View.INVISIBLE : View.VISIBLE);
+                    }
+                })
+                .start();
     }
 
     private void openNotificationItem(NotificationCenter.Item item) {

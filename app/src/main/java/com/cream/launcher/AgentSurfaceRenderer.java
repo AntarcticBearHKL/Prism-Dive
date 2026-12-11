@@ -301,7 +301,6 @@ public final class AgentSurfaceRenderer {
                     11f, muted);
             summary.setPadding(0, dp(10), 0, 0);
             root.addView(summary, matchWrap());
-            addAction(root, "OPEN", true, () -> callbacks.onOpen(surface));
             return;
         }
         if (fields == null) return;
@@ -455,10 +454,6 @@ public final class AgentSurfaceRenderer {
                 }
             }
         }
-        if (mode != Mode.FULL) {
-            addAction(root, "OPEN", mode == Mode.INLINE,
-                    () -> callbacks.onOpen(surface));
-        }
     }
 
     private void checklist(LinearLayout root) {
@@ -505,9 +500,6 @@ public final class AgentSurfaceRenderer {
             root.addView(row, matchWrap());
             hairline(root);
         }
-        if (total > limit && mode != Mode.FULL) {
-            addAction(root, "OPEN", true, () -> callbacks.onOpen(surface));
-        }
     }
 
     private void progress(LinearLayout root) {
@@ -539,9 +531,6 @@ public final class AgentSurfaceRenderer {
                 root.addView(row, matchWrap());
             }
         }
-        if (mode != Mode.FULL) {
-            addAction(root, "OPEN", true, () -> callbacks.onOpen(surface));
-        }
     }
 
     private void timeline(LinearLayout root) {
@@ -569,9 +558,6 @@ public final class AgentSurfaceRenderer {
             }
             row.addView(column);
             root.addView(row, matchWrap());
-        }
-        if (items.length() > limit && mode != Mode.FULL) {
-            addAction(root, "OPEN", true, () -> callbacks.onOpen(surface));
         }
     }
 
@@ -602,9 +588,6 @@ public final class AgentSurfaceRenderer {
             root.addView(card, matchWrap());
             hairline(root);
         }
-        if (options.length() > limit && mode != Mode.FULL) {
-            addAction(root, "OPEN", true, () -> callbacks.onOpen(surface));
-        }
     }
 
     private void alert(LinearLayout root) {
@@ -620,9 +603,6 @@ public final class AgentSurfaceRenderer {
             body.setLineSpacing(0f, 1.4f);
             body.setPadding(0, dp(6), 0, 0);
             root.addView(body, matchWrap());
-        }
-        if (mode != Mode.FULL) {
-            addAction(root, "OPEN", true, () -> callbacks.onOpen(surface));
         }
     }
 
@@ -649,9 +629,7 @@ public final class AgentSurfaceRenderer {
             params.topMargin = dp(10);
             root.addView(block, params);
         }
-        if (mode != Mode.FULL) {
-            addAction(root, "OPEN", true, () -> callbacks.onOpen(surface));
-        } else {
+        if (mode == Mode.FULL) {
             addAction(root, "COPY", true, () -> {
                 ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(
                         Context.CLIPBOARD_SERVICE);
