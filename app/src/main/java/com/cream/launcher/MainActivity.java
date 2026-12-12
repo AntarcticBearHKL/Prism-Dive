@@ -2851,7 +2851,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         for (int i = 0; i < noticeCount; i++) {
             NotificationCenter.Item item = notices.get(i);
             AgentSurface notice = new AgentSurface();
-            notice.id = NOTICE_PREFIX + item.key;
+            notice.id = NOTICE_PREFIX + item.id;
             notice.type = AgentSurface.TYPE_NOTIFICATION;
             notice.title = item.appLabel;
             notice.scope = AgentSurface.SCOPE_HOME;

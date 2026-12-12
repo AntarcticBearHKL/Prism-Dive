@@ -383,7 +383,7 @@ public final class NotificationCenter {
             JSONArray saved = new JSONArray(output.toString(StandardCharsets.UTF_8.name()));
             for (int i = 0; i < saved.length(); i++) {
                 Item item = Item.fromJson(saved.optJSONObject(i));
-                if (item != null) items.put(item.key, item);
+                if (item != null) items.put(item.id, item);
             }
         } catch (Exception error) {
             Log.w(TAG, "Unable to load notification report", error);
@@ -411,7 +411,7 @@ public final class NotificationCenter {
             JSONArray saved = new JSONArray(output.toString(StandardCharsets.UTF_8.name()));
             for (int i = 0; i < saved.length(); i++) {
                 Item item = Item.fromJson(saved.optJSONObject(i));
-                if (item != null) history.put(item.key, item);
+                if (item != null) history.put(item.id, item);
             }
         } catch (Exception error) {
             Log.w(TAG, "Unable to load notification history", error);
