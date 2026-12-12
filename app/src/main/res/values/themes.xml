@@ -20,6 +20,7 @@
         <item name="android:colorControlHighlight">#1FD95F3D</item>
 
         <item name="android:windowContentTransitions">false</item>
+        <item name="android:scrollbars">none</item>
     </style>
 
     <style name="Widget.Cream.TextView" parent="@android:style/Widget.Material.TextView">
@@ -36,6 +37,7 @@
         <item name="android:editTextStyle">@style/Widget.Cream.EditText</item>
         <item name="android:buttonStyle">@style/Widget.Cream.Button</item>
         <item name="android:borderlessButtonStyle">@style/Widget.Cream.BorderlessButton</item>
+        <item name="android:scrollbars">none</item>
     </style>
 
     <style name="Widget.Cream.Button" parent="@android:style/Widget.Material.Button">

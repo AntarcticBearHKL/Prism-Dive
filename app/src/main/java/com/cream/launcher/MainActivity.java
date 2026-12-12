@@ -3398,6 +3398,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
         ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         View content = AgentSurfaceRenderer.render(this, surface,

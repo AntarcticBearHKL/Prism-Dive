@@ -114,7 +114,7 @@
                     android:paddingTop="10dp"
                     android:paddingEnd="52dp"
                     android:paddingBottom="84dp"
-                    android:scrollbars="vertical"
+                    android:scrollbars="none"
                     android:singleLine="false"
                     android:textAlignment="viewStart"
                     android:textColor="@color/ink"

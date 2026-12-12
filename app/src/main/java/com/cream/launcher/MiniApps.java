@@ -272,6 +272,7 @@ public final class MiniApps {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1)));
 
         ScrollView scroll = new ScrollView(activity);
+        scroll.setVerticalScrollBarEnabled(false);
         scroll.setFillViewport(true);
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setClipToPadding(false);
@@ -411,6 +412,7 @@ public final class MiniApps {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1)));
 
         ScrollView scroll = new ScrollView(activity);
+        scroll.setVerticalScrollBarEnabled(false);
         scroll.setFillViewport(true);
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setClipToPadding(false);
@@ -647,6 +649,7 @@ public final class MiniApps {
                 dp(activity, 16), dp(activity, 8));
         view.setTextIsSelectable(true);
         ScrollView scroll = new ScrollView(activity);
+        scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(view, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -1283,6 +1286,7 @@ public final class MiniApps {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         HorizontalScrollView previewScroll = new HorizontalScrollView(activity);
+        previewScroll.setHorizontalScrollBarEnabled(false);
         previewScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout preview = new LinearLayout(activity);
         preview.setOrientation(LinearLayout.HORIZONTAL);
