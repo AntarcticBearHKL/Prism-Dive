@@ -316,10 +316,13 @@ public final class MiniApps {
             header.addView(topic, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            final TextView delete = label(activity, "DELETE", 9,
+            final TextView delete = label(activity, "DELETE", 11,
                     Fonts.bold(), activity.getColor(R.color.muted));
             delete.setLetterSpacing(0.16f);
-            delete.setPadding(dp(activity, 12), dp(activity, 8), 0, dp(activity, 4));
+            delete.setGravity(Gravity.CENTER);
+            delete.setMinWidth(dp(activity, 92));
+            delete.setPadding(dp(activity, 16), dp(activity, 10),
+                    dp(activity, 16), dp(activity, 10));
             delete.setClickable(true);
             PressMotion.attach(delete);
             final Runnable reset = () -> {
