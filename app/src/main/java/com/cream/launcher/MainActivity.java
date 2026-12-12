@@ -240,6 +240,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private LoadingDotsView homeVoiceDots;
     private SurfaceDotsView homePagerDots;
     private TextView homePagerCount;
+    private SurfaceDeckView homeDeck;
     private View homeReferenceAction;
     private View homeOpenAction;
     private View homeArchiveAction;
@@ -2958,12 +2959,20 @@ public class MainActivity extends Activity implements LifecycleOwner {
         LinearLayout.LayoutParams deckParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         homeTaskList.addView(deck, deckParams);
+        homeDeck = deck;
         currentHomeSurface = deckSurfaces.get(start);
         updateHomePager(start, deckSurfaces.size());
     }
 
-    private void updateHomePager(int selected, int count) {
-        if (homePagerDots != null) homePagerDots.setDots(count, selected);
+    private AgentSurface stagedSurface() {
+        if (homeDeck != null) {
+            AgentSurface surface = homeDeck.getCurrentSurface();
+            if (surface != null) return surface;
+        }
+        return currentHomeSurface;
+    }
+
+    private void updateHomePager(int selected, int count) {        if (homePagerDots != null) homePagerDots.setDots(count, selected);
         if (homePagerCount != null) {
             if (count > 0) {
                 homePagerCount.setText(String.format(Locale.ENGLISH,
@@ -2986,7 +2995,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     }
 
     private void referenceCurrentSurface() {
-        AgentSurface surface = currentHomeSurface;
+        AgentSurface surface = stagedSurface();
         if (surface == null) return;
         AgentSurface latest = surfaceStore == null ? null : surfaceStore.get(surface.id);
         if (latest != null) surface = latest;
@@ -3019,7 +3028,11 @@ public class MainActivity extends Activity implements LifecycleOwner {
     }
 
     private void archiveCurrentSurface() {
-        AgentSurface surface = currentHomeSurface;
+        AgentSurface surface = stagedSurface();
+        android.util.Log.i("CreamArchive", "archive deck="
+                + (homeDeck == null ? null : homeDeck.getCurrentSurface() == null
+                ? "null" : homeDeck.getCurrentSurface().id)
+                + " cached=" + (currentHomeSurface == null ? "null" : currentHomeSurface.id));
         if (surface == null) return;
         NotificationCenter.Item notice = notificationSurfaces.get(surface.id);
         if (notice != null) {
@@ -3067,7 +3080,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     }
 
     private void openCurrentSurface() {
-        AgentSurface surface = currentHomeSurface;
+        AgentSurface surface = stagedSurface();
         if (surface == null) return;
         NotificationCenter.Item notice = notificationSurfaces.get(surface.id);
         if (notice != null) {
@@ -3148,6 +3161,8 @@ public class MainActivity extends Activity implements LifecycleOwner {
 
     private void handleNotificationAction(NotificationCenter.Item item,
                                           String kind, String value) {
+        android.util.Log.i("CreamArchive", "action kind=" + kind
+                + " item=" + (item == null ? "null" : item.id));
         if (item == null) return;
         if ("archive".equals(kind)) {
             if (notificationCenter != null) notificationCenter.remove(item.id);
