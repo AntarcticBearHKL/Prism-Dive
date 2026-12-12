@@ -1380,6 +1380,27 @@ public class MainActivity extends Activity implements LifecycleOwner {
             }
             return false;
         });
+        composeInput.addTextChangedListener(new TextWatcher() {
+            private boolean stripping;
+
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (stripping || !composing) return;
+                if (s.toString().indexOf('\n') < 0) return;
+                stripping = true;
+                s.replace(0, s.length(), s.toString().replace("\n", ""));
+                stripping = false;
+                composeInput.post(MainActivity.this::submitCompose);
+            }
+        });
         bindTypeWatermark(composeInput, composeTypeWatermark);
         if (composeSend != null) {
             PressMotion.attach(composeSend);
@@ -1457,7 +1478,9 @@ public class MainActivity extends Activity implements LifecycleOwner {
 
     /** Puts a transcript at the cursor; the agent still runs on its own model. */
     private void insertVoiceText(String text) {
-        if (!composing || composeInput == null || text == null || text.isEmpty()) return;
+        if (!composing || composeInput == null || text == null) return;
+        String spoken = text.replace("\n", " ").trim();
+        if (spoken.isEmpty()) return;
         Editable editable = composeInput.getText();
         int start = Math.max(0, composeInput.getSelectionStart());
         int end = Math.max(0, composeInput.getSelectionEnd());
@@ -1468,7 +1491,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         }
         start = Math.min(start, editable.length());
         end = Math.min(Math.max(end, start), editable.length());
-        String insert = text;
+        String insert = spoken;
         if (start > 0 && !Character.isWhitespace(editable.charAt(start - 1))
                 && !insert.startsWith(" ")) {
             insert = " " + insert;
@@ -5283,6 +5306,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     }
 
     private void submitCompose() {
+        if (!composing || wishClosing) return;
         String text = composeInput.getText().toString().trim();
         if (text.isEmpty()) {
             closeCompose();
