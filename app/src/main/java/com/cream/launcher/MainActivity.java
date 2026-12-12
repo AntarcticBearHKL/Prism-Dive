@@ -242,6 +242,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private TextView homePagerCount;
     private SurfaceDeckView homeDeck;
     private View homeReferenceAction;
+    private TextView homeReferenceLabel;
     private View homeOpenAction;
     private View homeArchiveAction;
     private View homeSurfaceActions;
@@ -520,6 +521,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         homePagerDots = findViewById(R.id.home_pager_dots);
         homePagerCount = findViewById(R.id.home_pager_count);
         homeReferenceAction = findViewById(R.id.home_reference_action);
+        homeReferenceLabel = findViewById(R.id.home_reference_label);
         homeOpenAction = findViewById(R.id.home_open_action);
         homeArchiveAction = findViewById(R.id.home_archive_action);
         homeSurfaceActions = findViewById(R.id.home_surface_actions);
@@ -2365,6 +2367,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         String submitted = withReference(prompt);
         if (image != null) task.controller.submitTextWithImage(submitted, image);
         else task.controller.submitText(submitted);
+        if (!submitted.equals(prompt)) clearReference();
 
         // Return to the launcher; the conversation is available from the red
         // rail or the body when the user chooses to open it.
@@ -3015,19 +3018,20 @@ public class MainActivity extends Activity implements LifecycleOwner {
             action.setEnabled(enabled);
             action.setAlpha(1f);
         }
+        updateReferenceButtons();
     }
 
     private void referenceCurrentSurface() {
         AgentSurface surface = stagedSurface();
         if (surface == null) return;
+        if (surface.id.equals(referencedSurfaceId)) {
+            clearReference();
+            return;
+        }
         AgentSurface latest = surfaceStore == null ? null : surfaceStore.get(surface.id);
         if (latest != null) surface = latest;
         NotificationCenter.Item notice = notificationSurfaces.get(surface.id);
-        referencedSurfaceId = surface.id;
         if (notice != null) {
-            referencedTask = null;
-            referenceContext = buildReferenceContext(surface, notice);
-            updateReferenceIndicators();
             String seed = "用户引用了一条通知。\n应用：" + notice.appLabel
                     + (notice.title == null || notice.title.isEmpty()
                     ? "" : "\n标题：" + notice.title)
@@ -3043,11 +3047,24 @@ public class MainActivity extends Activity implements LifecycleOwner {
 
         // A report keeps its own conversation: replies continue in the task
         // that produced it instead of starting a new thread.
+        referencedSurfaceId = surface.id;
         AgentTask task = findTaskByConversation(surface.conversationId);
         referencedTask = task;
         referenceContext = task == null ? buildReferenceContext(surface, null) : "";
         updateReferenceIndicators();
         flyReferenceIcon();
+    }
+
+    /** Drops the pinned report; the next message starts without its context. */
+    private void clearReference() {
+        referencedTask = null;
+        referenceContext = "";
+        referencedSurfaceId = "";
+        if (root != null) {
+            View flying = root.findViewWithTag("reference-flight");
+            if (flying != null) root.removeView(flying);
+        }
+        updateReferenceIndicators();
     }
 
     private void archiveCurrentSurface() {
@@ -3064,10 +3081,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
             dismissAgentSurface(surface);
         }
         if (surface.id.equals(referencedSurfaceId)) {
-            referencedTask = null;
-            referenceContext = "";
-            referencedSurfaceId = "";
-            updateReferenceIndicators();
+            clearReference();
         }
     }
 
@@ -3094,6 +3108,15 @@ public class MainActivity extends Activity implements LifecycleOwner {
         if (composeReferenceIcon != null) {
             composeReferenceIcon.setVisibility(pinned ? View.VISIBLE : View.GONE);
         }
+        updateReferenceButtons();
+    }
+
+    private void updateReferenceButtons() {
+        if (homeReferenceLabel == null) return;
+        AgentSurface staged = stagedSurface();
+        boolean pinned = staged != null && staged.id.equals(referencedSurfaceId);
+        homeReferenceLabel.setText(pinned ? "UNLINK" : "REFERENCE");
+        homeReferenceLabel.setTextColor(getColor(pinned ? R.color.muted : R.color.accent));
     }
 
     private void openReferencedSurface() {
@@ -5337,6 +5360,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
             task.controller.submitText(text);
         }
         persistThreads();
+        clearReference();
         return true;
     }
 
@@ -5350,17 +5374,18 @@ public class MainActivity extends Activity implements LifecycleOwner {
     }
 
     private void createImageTask(byte[] jpeg) {
+        AgentTask target = referencedTask;
         if (sendToReferencedTask("I PERCEIVE.", jpeg)) {
             mainHandler.post(() -> {
-                if (referencedTask != null && tasks.contains(referencedTask)) {
-                    openTask(referencedTask);
-                }
+                if (target != null && tasks.contains(target)) openTask(target);
             });
             return;
         }
+        boolean usedReference = !referenceContext.isEmpty();
         AgentTask task = addTaskShell("I PERCEIVE.");
         tasks.add(task);
         task.controller.submitTextWithImage(withReference("I PERCEIVE."), jpeg);
+        if (usedReference) clearReference();
         mainHandler.post(this::refreshHomeFeed);
         persistThreads();
         mainHandler.postDelayed(() -> {
@@ -5446,7 +5471,10 @@ public class MainActivity extends Activity implements LifecycleOwner {
     }
 
     private AgentTask createTask(String text) {
-        return createTaskInternal(withReference(text));
+        boolean usedReference = !referenceContext.isEmpty();
+        AgentTask task = createTaskInternal(withReference(text));
+        if (usedReference) clearReference();
+        return task;
     }
 
     private String withReference(String text) {
@@ -5674,10 +5702,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private void removeTask(AgentTask task) {
         if (task == null) return;
         if (task == referencedTask) {
-            referencedTask = null;
-            referenceContext = "";
-            referencedSurfaceId = "";
-            updateReferenceIndicators();
+            clearReference();
         }
         if (task.controller != null) {
             if (surfaceStore != null) {
