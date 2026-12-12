@@ -42,14 +42,15 @@ public final class NotificationCenter {
     private static final String TAG = "CreamNotifications";
     private static final String FILE_NAME = "notification_cards.json";
     private static final String HISTORY_FILE = "notification_history.json";
-    private static final int MAX_ITEMS = 60;
-    private static final int MAX_HISTORY = 200;
+    private static final int MAX_ITEMS = 200;
+    private static final int MAX_HISTORY = 800;
 
     public interface Listener {
         void onNotificationsChanged();
     }
 
     public static final class Item {
+        public String id = "";
         public String key = "";
         public String packageName = "";
         public String appLabel = "";
@@ -62,6 +63,7 @@ public final class NotificationCenter {
         JSONObject toJson() {
             JSONObject json = new JSONObject();
             try {
+                json.put("id", id);
                 json.put("key", key);
                 json.put("package", packageName);
                 json.put("app", appLabel);
@@ -78,7 +80,9 @@ public final class NotificationCenter {
         static Item fromJson(JSONObject json) {
             if (json == null) return null;
             Item item = new Item();
+            item.id = json.optString("id", "");
             item.key = json.optString("key", "");
+            if (item.id.isEmpty()) item.id = item.key;
             item.packageName = json.optString("package", "");
             item.appLabel = json.optString("app", "");
             item.title = json.optString("title", "");
@@ -86,7 +90,7 @@ public final class NotificationCenter {
             item.category = json.optString("category", "");
             item.postTime = json.optLong("post_time", 0L);
             item.number = json.optInt("number", 0);
-            return item.key.isEmpty() ? null : item;
+            return item.id.isEmpty() ? null : item;
         }
     }
 
@@ -105,6 +109,7 @@ public final class NotificationCenter {
     private final Map<String, StatusBarNotification> live = new HashMap<>();
     private final Map<String, String> labels = new HashMap<>();
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
+    private long captureCounter;
 
     public static NotificationCenter getInstance(Context context) {
         if (instance == null) {
@@ -140,10 +145,10 @@ public final class NotificationCenter {
     }
 
     /** Parse one posted notification into a report row, then it can be cancelled. */
-    public void capture(StatusBarNotification sbn) {
-        if (sbn == null) return;
+    public Item capture(StatusBarNotification sbn) {
+        if (sbn == null) return null;
         Notification notification = sbn.getNotification();
-        if (notification == null) return;
+        if (notification == null) return null;
 
         Item item = new Item();
         item.key = sbn.getKey();
@@ -195,18 +200,40 @@ public final class NotificationCenter {
                 }
             }
         }
-        if (item.title.isEmpty() && item.body.isEmpty()) return;
+        if (item.title.isEmpty() && item.body.isEmpty()) return null;
 
         synchronized (this) {
-            items.put(item.key, item);
-            history.put(item.key, item);
-            live.put(item.key, sbn);
+            // Every new state is kept. Only an exact repost inside five
+            // seconds is ignored so progress updates do not double up.
+            Item previous = latestForKey(item.key);
+            if (previous != null && sameContent(previous, item)
+                    && Math.abs(item.postTime - previous.postTime) < 5_000L) {
+                return null;
+            }
+            item.id = item.key + "#" + item.postTime + "#" + (++captureCounter);
+            items.put(item.id, item);
+            history.put(item.id, item);
+            live.put(item.id, sbn);
             trim();
             trimHistory();
         }
         scheduleSave();
         scheduleHistorySave();
         notifyChanged();
+        return item;
+    }
+
+    private Item latestForKey(String key) {
+        Item latest = null;
+        for (Item item : items.values()) {
+            if (!key.equals(item.key)) continue;
+            if (latest == null || item.postTime >= latest.postTime) latest = item;
+        }
+        return latest;
+    }
+
+    private static boolean sameContent(Item first, Item second) {
+        return first.title.equals(second.title) && first.body.equals(second.body);
     }
 
     public synchronized List<Item> list() {
@@ -223,15 +250,15 @@ public final class NotificationCenter {
     }
 
     @Nullable
-    public synchronized StatusBarNotification live(String key) {
-        return key == null ? null : live.get(key);
+    public synchronized StatusBarNotification live(String id) {
+        return id == null ? null : live.get(id);
     }
 
-    public void remove(String key) {
-        if (key == null) return;
+    public void remove(String id) {
+        if (id == null) return;
         synchronized (this) {
-            if (items.remove(key) == null && live.remove(key) == null) return;
-            live.remove(key);
+            if (items.remove(id) == null && live.remove(id) == null) return;
+            live.remove(id);
         }
         scheduleSave();
         notifyChanged();

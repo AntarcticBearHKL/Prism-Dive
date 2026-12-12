@@ -11,6 +11,7 @@ import android.view.View;
 public final class SurfaceDotsView extends View {
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final int MAX_VISIBLE = 9;
     private int count;
     private int selected;
 
@@ -44,11 +45,19 @@ public final class SurfaceDotsView extends View {
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         int diameter = dp(9);
         int gap = dp(13);
-        int width = count <= 0 ? 0
-                : count * diameter + (count - 1) * gap;
+        int visible = Math.min(count, MAX_VISIBLE);
+        int width = visible <= 0 ? 0
+                : visible * diameter + (visible - 1) * gap;
         setMeasuredDimension(
                 resolveSize(width, widthMeasureSpec),
                 resolveSize(dp(16), heightMeasureSpec));
+    }
+
+    private int visibleStart() {
+        int visible = Math.min(count, MAX_VISIBLE);
+        if (visible <= 0) return 0;
+        int start = selected - visible / 2;
+        return Math.max(0, Math.min(count - visible, start));
     }
 
     @Override
@@ -60,9 +69,12 @@ public final class SurfaceDotsView extends View {
         float centerY = getHeight() / 2f;
         int accent = getContext().getColor(R.color.accent);
         int faint = getContext().getColor(R.color.faint);
+        int visible = Math.min(count, MAX_VISIBLE);
+        int start = visibleStart();
 
-        for (int i = 0; i < count; i++) {
-            boolean active = i == selected;
+        for (int i = 0; i < visible; i++) {
+            int index = start + i;
+            boolean active = index == selected;
             float centerX = i * (diameter + gap) + diameter / 2f;
             paint.setColor(active ? accent : faint);
             paint.setStrokeWidth(dp(active ? 1.7f : 1.1f));

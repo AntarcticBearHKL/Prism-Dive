@@ -264,17 +264,64 @@ public final class MiniApps {
         root.addView(line(activity), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1)));
 
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setFillViewport(true);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.setClipToPadding(false);
         LinearLayout body = new LinearLayout(activity);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(0, dp(activity, 4), 0, 0);
-        root.addView(body, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        addEmpty(activity, body, "EMPTY");
-        TextView hint = label(activity, "RAG memory will live here.", 12,
-                Fonts.regular(), activity.getColor(R.color.muted));
-        hint.setPadding(0, dp(activity, 10), 0, 0);
-        body.addView(hint, new LinearLayout.LayoutParams(
+        body.setPadding(0, dp(activity, 4), 0, dp(activity, 24));
+        scroll.addView(body, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        List<KnowledgeStore.Entry> entries = KnowledgeStore.getInstance(activity).list();
+        if (entries.isEmpty()) {
+            addEmpty(activity, body, "EMPTY");
+            TextView hint = label(activity, "Long-lived notification memories appear here.", 12,
+                    Fonts.regular(), activity.getColor(R.color.muted));
+            hint.setPadding(0, dp(activity, 10), 0, 0);
+            body.addView(hint, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            return root;
+        }
+
+        TextView count = label(activity, entries.size() + " MEMORIES", 9,
+                Fonts.bold(), activity.getColor(R.color.muted));
+        count.setLetterSpacing(0.18f);
+        count.setPadding(0, dp(activity, 12), 0, dp(activity, 4));
+        body.addView(count, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        for (KnowledgeStore.Entry entry : entries) {
+            TextView topic = label(activity, entry.topic, 10,
+                    Fonts.bold(), activity.getColor(R.color.ink_soft));
+            topic.setLetterSpacing(0.06f);
+            topic.setPadding(0, dp(activity, 14), 0, 0);
+            body.addView(topic, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            TextView content = label(activity, entry.content, 12,
+                    Fonts.regular(), activity.getColor(R.color.ink_soft));
+            content.setLineSpacing(0f, 1.35f);
+            content.setPadding(0, dp(activity, 4), 0, 0);
+            body.addView(content, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            if (!entry.source.isEmpty()) {
+                TextView source = label(activity, entry.source, 9,
+                        Fonts.bold(), activity.getColor(R.color.muted));
+                source.setPadding(0, dp(activity, 4), 0, 0);
+                body.addView(source, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            View divider = line(activity);
+            LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1));
+            dividerParams.topMargin = dp(activity, 12);
+            body.addView(divider, dividerParams);
+        }
         return root;
     }
 

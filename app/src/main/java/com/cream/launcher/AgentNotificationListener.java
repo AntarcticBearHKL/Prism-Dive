@@ -51,7 +51,9 @@ public final class AgentNotificationListener extends NotificationListenerService
                 if (isDisplayable(notification)) {
                     // Move anything already in the shade onto the home report
                     // the first time this listener sees it.
-                    NotificationCenter.getInstance(this).capture(notification);
+                    NotificationCenter.Item item =
+                            NotificationCenter.getInstance(this).capture(notification);
+                    if (item != null) NotificationAnalyzer.get(this).onCaptured(item);
                     cancelNotification(notification.getKey());
                 }
                 logEvent("snapshot", notification, -1);
@@ -76,7 +78,9 @@ public final class AgentNotificationListener extends NotificationListenerService
         if (isDisplayable(notification)) {
             // Move every displayable notification to the home report and
             // remove the shade copy immediately.
-            NotificationCenter.getInstance(this).capture(notification);
+            NotificationCenter.Item item =
+                    NotificationCenter.getInstance(this).capture(notification);
+            if (item != null) NotificationAnalyzer.get(this).onCaptured(item);
             cancelNotification(notification.getKey());
         }
         publishChanged();

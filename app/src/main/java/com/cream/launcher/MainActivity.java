@@ -320,6 +320,8 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private TextView notificationCount;
     private NotificationAdapter notificationAdapter;
     private NotificationCenter notificationCenter;
+    private NotificationInsights notificationInsights;
+    private String pendingComposeText;
     private FrameLayout agentPageHost;
     private LinearLayout toolsLayer;
     private LinearLayout toolsList;
@@ -423,6 +425,10 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private final NotificationCenter.Listener notificationCenterListener = () -> {
         if (isFinishing() || isDestroyed()) return;
         refreshHomeFeed();
+    };
+    private final NotificationInsights.Listener notificationInsightsListener = () -> {
+        if (isFinishing() || isDestroyed()) return;
+        refreshHomeCards();
     };
 
     @Override
@@ -2802,7 +2808,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
      * proactive loop decides that something deserves to be surfaced.
      */
     private static final int MAX_HOME_SURFACES = 8;
-    private static final int MAX_HOME_NOTICES = 4;
+    private static final int MAX_HOME_NOTICES = 60;
     private static final String NOTICE_PREFIX = "notice:";
 
     private void refreshHomeCards() {
@@ -2838,8 +2844,8 @@ public class MainActivity extends Activity implements LifecycleOwner {
             notificationSurfaces.put(notice.id, item);
         }
         surfaces.addAll(0, noticeSurfaces);
-        if (surfaces.size() > MAX_HOME_SURFACES) {
-            surfaces = new ArrayList<>(surfaces.subList(0, MAX_HOME_SURFACES));
+        if (surfaces.size() > MAX_HOME_SURFACES + MAX_HOME_NOTICES) {
+            surfaces = new ArrayList<>(surfaces.subList(0, MAX_HOME_SURFACES + MAX_HOME_NOTICES));
         }
         if (surfaces.isEmpty()) {
             homeSurfaceId = null;
@@ -2911,8 +2917,21 @@ public class MainActivity extends Activity implements LifecycleOwner {
                         && AgentSurface.TYPE_NOTIFICATION.equals(surface.type)) {
                     NotificationCenter.Item item = notificationSurfaces.get(surface.id);
                     if (item != null) {
-                        return new NotificationPanelView(MainActivity.this, item,
-                                MainActivity.this::openNotificationItem);
+                        NotificationInsights.Insight insight = notificationInsights == null
+                                ? null : notificationInsights.get(item.packageName);
+                        return new NotificationPanelView(MainActivity.this, item, insight,
+                                new NotificationPanelView.Listener() {
+                                    @Override
+                                    public void onOpen(NotificationCenter.Item openItem) {
+                                        openNotificationItem(openItem);
+                                    }
+
+                                    @Override
+                                    public void onAction(NotificationCenter.Item actionItem,
+                                                         String kind, String value) {
+                                        handleNotificationAction(actionItem, kind, value);
+                                    }
+                                });
                     }
                     return null;
                 }
@@ -3004,7 +3023,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         if (surface == null) return;
         NotificationCenter.Item notice = notificationSurfaces.get(surface.id);
         if (notice != null) {
-            if (notificationCenter != null) notificationCenter.remove(notice.key);
+            if (notificationCenter != null) notificationCenter.remove(notice.id);
         } else {
             dismissAgentSurface(surface);
         }
@@ -3119,12 +3138,38 @@ public class MainActivity extends Activity implements LifecycleOwner {
 
     private void openNotificationItem(NotificationCenter.Item item) {
         if (item == null || notificationCenter == null) return;
-        StatusBarNotification sbn = notificationCenter.live(item.key);
+        StatusBarNotification sbn = notificationCenter.live(item.id);
         if (sbn != null) {
             openNotification(sbn);
         } else {
             openPackage(item.packageName);
         }
+    }
+
+    private void handleNotificationAction(NotificationCenter.Item item,
+                                          String kind, String value) {
+        if (item == null) return;
+        if ("archive".equals(kind)) {
+            if (notificationCenter != null) notificationCenter.remove(item.id);
+            return;
+        }
+        if ("reply".equals(kind)) {
+            String text = value == null ? "" : value.trim();
+            if (text.isEmpty() && notificationInsights != null) {
+                NotificationInsights.Insight insight =
+                        notificationInsights.get(item.packageName);
+                text = insight == null ? "" : insight.reply;
+            }
+            if (!text.isEmpty()) openWishWithText(text);
+            return;
+        }
+        openNotificationItem(item);
+    }
+
+    private void openWishWithText(String text) {
+        if (text == null || text.isEmpty()) return;
+        pendingComposeText = text;
+        openWishFlow(null);
     }
 
     private void openPackage(String packageName) {
@@ -4002,6 +4047,8 @@ public class MainActivity extends Activity implements LifecycleOwner {
         snap.attachToRecyclerView(notificationList);
         notificationCenter = NotificationCenter.getInstance(this);
         notificationCenter.addListener(notificationCenterListener);
+        notificationInsights = NotificationInsights.getInstance(this);
+        notificationInsights.addListener(notificationInsightsListener);
         absorbExistingNotifications();
     }
 
@@ -4009,7 +4056,8 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private void absorbExistingNotifications() {
         if (notificationCenter == null) return;
         for (StatusBarNotification sbn : AgentNotificationListener.displayableActive()) {
-            notificationCenter.capture(sbn);
+            NotificationCenter.Item item = notificationCenter.capture(sbn);
+            if (item != null) NotificationAnalyzer.get(this).onCaptured(item);
             AgentNotificationListener.cancel(sbn.getKey());
         }
     }
@@ -4667,6 +4715,12 @@ public class MainActivity extends Activity implements LifecycleOwner {
         registerTaskBackCallback();
         haltHomeRows();
         composeInput.setText("");
+        if (pendingComposeText != null) {
+            String draft = pendingComposeText;
+            pendingComposeText = null;
+            composeInput.setText(draft);
+            composeInput.setSelection(draft.length());
+        }
         resetComposeField();
         composeHero.setVisibility(View.VISIBLE);
         homeContent.setVisibility(View.GONE);
@@ -6197,6 +6251,9 @@ public class MainActivity extends Activity implements LifecycleOwner {
         if (surfaceStore != null) surfaceStore.removeListener(surfaceListener);
         if (notificationCenter != null) {
             notificationCenter.removeListener(notificationCenterListener);
+        if (notificationInsights != null) {
+            notificationInsights.removeListener(notificationInsightsListener);
+        }
         }
         stopPerceiveCamera();
         lifecycleRegistry.setCurrentState(Lifecycle.State.DESTROYED);
