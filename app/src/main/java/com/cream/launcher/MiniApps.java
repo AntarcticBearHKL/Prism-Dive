@@ -287,40 +287,86 @@ public final class MiniApps {
             return root;
         }
 
-        TextView count = label(activity, entries.size() + " MEMORIES", 9,
+        final int[] remaining = {entries.size()};
+        final TextView count = label(activity, remaining[0] + " MEMORIES", 9,
                 Fonts.bold(), activity.getColor(R.color.muted));
         count.setLetterSpacing(0.18f);
         count.setPadding(0, dp(activity, 12), 0, dp(activity, 4));
         body.addView(count, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        final TextView empty = label(activity, "EMPTY", 10,
+                Fonts.bold(), activity.getColor(R.color.muted));
+        empty.setLetterSpacing(0.18f);
+        empty.setPadding(0, dp(activity, 18), 0, 0);
+        empty.setVisibility(View.GONE);
+        body.addView(empty, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         for (KnowledgeStore.Entry entry : entries) {
+            final LinearLayout item = new LinearLayout(activity);
+            item.setOrientation(LinearLayout.VERTICAL);
+
+            LinearLayout header = row(activity);
+            header.setGravity(Gravity.CENTER_VERTICAL);
             TextView topic = label(activity, entry.topic, 10,
                     Fonts.bold(), activity.getColor(R.color.ink_soft));
             topic.setLetterSpacing(0.06f);
             topic.setPadding(0, dp(activity, 14), 0, 0);
-            body.addView(topic, new LinearLayout.LayoutParams(
+            header.addView(topic, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            final TextView delete = label(activity, "DELETE", 9,
+                    Fonts.bold(), activity.getColor(R.color.muted));
+            delete.setLetterSpacing(0.16f);
+            delete.setPadding(dp(activity, 12), dp(activity, 8), 0, dp(activity, 4));
+            delete.setClickable(true);
+            PressMotion.attach(delete);
+            final Runnable reset = () -> {
+                delete.setTag(null);
+                delete.setText("DELETE");
+                delete.setTextColor(activity.getColor(R.color.muted));
+            };
+            delete.setOnClickListener(view -> {
+                if (!"armed".equals(delete.getTag())) {
+                    delete.setTag("armed");
+                    delete.setText("CONFIRM");
+                    delete.setTextColor(activity.getColor(R.color.accent));
+                    delete.postDelayed(reset, 3000L);
+                    return;
+                }
+                delete.removeCallbacks(reset);
+                KnowledgeStore.getInstance(activity).apply(
+                        "delete", entry.topic, "", "database");
+                body.removeView(item);
+                remaining[0] = Math.max(0, remaining[0] - 1);
+                count.setText(remaining[0] + " MEMORIES");
+                if (remaining[0] == 0) empty.setVisibility(View.VISIBLE);
+            });
+            header.addView(delete);
+            item.addView(header, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             TextView content = label(activity, entry.content, 12,
                     Fonts.regular(), activity.getColor(R.color.ink_soft));
             content.setLineSpacing(0f, 1.35f);
             content.setPadding(0, dp(activity, 4), 0, 0);
-            body.addView(content, new LinearLayout.LayoutParams(
+            item.addView(content, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             if (!entry.source.isEmpty()) {
                 TextView source = label(activity, entry.source, 9,
                         Fonts.bold(), activity.getColor(R.color.muted));
                 source.setPadding(0, dp(activity, 4), 0, 0);
-                body.addView(source, new LinearLayout.LayoutParams(
+                item.addView(source, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             }
             View divider = line(activity);
             LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1));
             dividerParams.topMargin = dp(activity, 12);
-            body.addView(divider, dividerParams);
+            item.addView(divider, dividerParams);
+            body.addView(item);
         }
         return root;
     }
