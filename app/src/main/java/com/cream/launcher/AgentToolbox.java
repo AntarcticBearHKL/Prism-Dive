@@ -133,7 +133,9 @@ public final class AgentToolbox {
                 case "lock_screen": return lockScreen();
                 case "set_setting": return setSetting(args);
                 case "run_shell": return runShell(args);
-                case "knowledge": return knowledge(args);
+                case "memory_search": return memorySearch(args);
+                case "memory_add": return memoryAdd(args);
+                case "memory_delete": return memoryDelete(args);
                 case "todo":
                 case "local_calendar":
                 case "diary":
@@ -166,17 +168,28 @@ public final class AgentToolbox {
     public JSONArray definitions() {
         JSONArray tools = new JSONArray();
         try {
-            tools.put(tool("knowledge",
-                    "Read or write the user's long-term knowledge base. Actions: list, search, "
-                            + "add, update, delete. list/search take query; add/update take "
-                            + "topic and content; delete takes topic. Search it before answering "
-                            + "about the user's preferences, routines, contacts or saved facts, "
-                            + "and remember durable new facts with add or update.",
-                    new String[]{"action"}, new JSONObject()
-                            .put("action", p("string", "list | search | add | update | delete"))
-                            .put("topic", p("string", "Short unique topic for add/update/delete"))
-                            .put("content", p("string", "The fact to remember for add/update"))
-                            .put("query", p("string", "Text to look for with search"))));
+            tools.put(tool("memory_search",
+                    "Search the user's long-term memory. Returns only relevant active "
+                            + "memories with ids and scores; there is no list-all. Use it "
+                            + "before answering about the user's preferences, routines, "
+                            + "contacts, plans or anything they asked you to remember.",
+                    new String[]{"query"}, new JSONObject()
+                            .put("query", p("string", "What to look for"))
+                            .put("top_k", p("integer", "1-20, default 5"))));
+            tools.put(tool("memory_add",
+                    "Add a long-term memory. The tool automatically searches related "
+                            + "memories first and returns them plus a conflict id when "
+                            + "something similar exists. The new memory is always stored; "
+                            + "conflicts are handled asynchronously.",
+                    new String[]{"content"}, new JSONObject()
+                            .put("content", p("string", "The durable fact to remember"))
+                            .put("type", p("string", "preference / fact / plan / person / event"))
+                            .put("scope", p("string", "user / session / app"))
+                            .put("source", p("string", "Where it came from"))));
+            tools.put(tool("memory_delete",
+                    "Soft-delete one memory by id. Use only ids returned by memory_search.",
+                    new String[]{"id"}, new JSONObject()
+                            .put("id", p("string", "Memory id from memory_search"))));
             tools.put(tool("open", "按包名、应用名或 URI 打开应用或页面。",
                     new String[]{"target"}, new JSONObject()
                             .put("target", p("string", "包名、应用名或 URI"))
@@ -1386,6 +1399,101 @@ public final class AgentToolbox {
         } catch (Exception error) {
             return err("知识库操作失败: " + message(error));
         }
+    }
+
+    private Result memorySearch(JSONObject args) {
+        String query = args.optString("query", "").trim();
+        if (query.isEmpty()) return err("query 不能为空");
+        int top = Math.max(1, Math.min(20, args.optInt("top_k", 5)));
+        MemoryService service = MemoryService.get(activity);
+        List<MemoryService.Hit> hits = service.search(query, top, "agent", true);
+        Result result = new Result();
+        try {
+            JSONArray array = new JSONArray();
+            java.util.Set<String> hitIds = new java.util.HashSet<>();
+            for (MemoryService.Hit hit : hits) {
+                hitIds.add(hit.memory.id);
+                array.put(new JSONObject()
+                        .put("id", hit.memory.id)
+                        .put("content", hit.memory.content)
+                        .put("type", hit.memory.type)
+                        .put("source", hit.memory.source)
+                        .put("score", Math.round(hit.rrf * 10000) / 10000.0));
+            }
+            JSONArray conflicts = new JSONArray();
+            for (MemoryStore.Conflict conflict : service.conflicts()) {
+                if (!"open".equals(conflict.status)) continue;
+                boolean related = hitIds.contains(conflict.newMemoryId);
+                for (String oldId : conflict.oldMemoryIds.split(",")) {
+                    if (hitIds.contains(oldId)) {
+                        related = true;
+                        break;
+                    }
+                }
+                if (!related) continue;
+                conflicts.put(new JSONObject()
+                        .put("id", conflict.id)
+                        .put("new_memory_id", conflict.newMemoryId)
+                        .put("old_memory_ids", conflict.oldMemoryIds));
+            }
+            result.content = new JSONObject()
+                    .put("memories", array)
+                    .put("conflicts", conflicts)
+                    .toString();
+            result.summary = hits.size() + " 条相关记忆"
+                    + (conflicts.length() > 0 ? "，" + conflicts.length() + " 条冲突" : "");
+        } catch (Exception error) {
+            return err("记忆搜索失败: " + message(error));
+        }
+        return result;
+    }
+
+    private Result memoryAdd(JSONObject args) {
+        String content = args.optString("content", "").trim();
+        if (content.isEmpty()) return err("content 不能为空");
+        String type = args.optString("type", "fact");
+        String scope = args.optString("scope", "user");
+        String source = args.optString("source", "agent");
+        MemoryService.AddResult added = MemoryService.get(activity)
+                .add(content, type, scope, source, "agent");
+        if (added.memory == null) return err("记忆写入失败");
+        Result result = new Result();
+        try {
+            JSONArray related = new JSONArray();
+            for (MemoryService.Hit hit : added.related) {
+                related.put(new JSONObject()
+                        .put("id", hit.memory.id)
+                        .put("content", hit.memory.content)
+                        .put("score", Math.round(hit.rrf * 10000) / 10000.0));
+            }
+            result.content = new JSONObject()
+                    .put("id", added.memory.id)
+                    .put("content", added.memory.content)
+                    .put("related", related)
+                    .put("conflict_id", added.conflictId)
+                    .toString();
+            result.summary = added.related.isEmpty()
+                    ? "已记住"
+                    : "已记住，发现 " + added.related.size() + " 条相关记忆";
+        } catch (Exception error) {
+            return err("记忆写入失败: " + message(error));
+        }
+        return result;
+    }
+
+    private Result memoryDelete(JSONObject args) {
+        String id = args.optString("id", "").trim();
+        if (id.isEmpty()) return err("id 不能为空");
+        boolean deleted = MemoryService.get(activity).softDelete(id, "agent");
+        if (!deleted) return err("没有找到这条记忆");
+        Result result = new Result();
+        try {
+            result.content = new JSONObject().put("ok", true).put("id", id).toString();
+            result.summary = "已删除记忆";
+        } catch (Exception error) {
+            return err("删除失败: " + message(error));
+        }
+        return result;
     }
 
     private static JSONObject p(String type, String description) throws JSONException {

@@ -7,9 +7,13 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
 import android.text.InputType;
 import android.text.SpannableStringBuilder;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
@@ -26,13 +30,16 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.text.SimpleDateFormat;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.Locale;
 import java.util.Map;
 
@@ -372,6 +379,297 @@ public final class MiniApps {
             body.addView(item);
         }
         return root;
+    }
+
+    /** RagMem: the memory manager, conflicts and the memory-call log. */
+    public static View createRagMem(Activity activity, Runnable onBack) {
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(activity.getColor(R.color.cream));
+        root.setPadding(dp(activity, 20), 0, dp(activity, 20), 0);
+
+        LinearLayout bar = row(activity);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(0, dp(activity, 16), 0, dp(activity, 12));
+        TextView back = label(activity, "BACK", 10, Fonts.bold(),
+                activity.getColor(R.color.muted));
+        back.setLetterSpacing(0.18f);
+        back.setClickable(true);
+        PressMotion.attach(back);
+        back.setOnClickListener(view -> onBack.run());
+        bar.addView(back, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        View spacer = new View(activity);
+        bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView title = label(activity, "RAGMEM", 10, Fonts.bold(),
+                activity.getColor(R.color.ink_soft));
+        title.setLetterSpacing(0.16f);
+        bar.addView(title);
+        root.addView(bar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(line(activity), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1)));
+
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setFillViewport(true);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.setClipToPadding(false);
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(0, dp(activity, 6), 0, dp(activity, 24));
+        scroll.addView(body, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        final MemoryService memory = MemoryService.get(activity);
+        final Handler handler = new Handler(Looper.getMainLooper());
+
+        sectionLabel(activity, body, "MEMORIES");
+        final TextView count = label(activity, "", 9, Fonts.bold(),
+                activity.getColor(R.color.muted));
+        count.setLetterSpacing(0.18f);
+        count.setPadding(0, dp(activity, 4), 0, dp(activity, 4));
+        body.addView(count, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final EditText search = new EditText(activity);
+        search.setHint("SEARCH MEMORY");
+        search.setSingleLine(true);
+        search.setBackground(null);
+        search.setTextSize(14f);
+        search.setHintTextColor(activity.getColor(R.color.faint));
+        search.setTextColor(activity.getColor(R.color.ink));
+        search.setInputType(InputType.TYPE_CLASS_TEXT);
+        search.setPadding(0, dp(activity, 8), 0, dp(activity, 8));
+        body.addView(search, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final LinearLayout memoryList = new LinearLayout(activity);
+        memoryList.setOrientation(LinearLayout.VERTICAL);
+        body.addView(memoryList, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final Runnable[] refresh = new Runnable[1];
+        refresh[0] = () -> renderMemoryRows(activity, memory, memoryList, count,
+                memory.store().visible(), refresh[0]);
+
+        final Runnable searchRun = () -> {
+            String query = search.getText().toString().trim();
+            if (query.isEmpty()) {
+                refresh[0].run();
+                return;
+            }
+            new Thread(() -> {
+                List<MemoryService.Hit> hits = memory.search(query, 20, "ragmem", false);
+                final List<MemoryStore.Memory> list = new ArrayList<>();
+                for (MemoryService.Hit hit : hits) list.add(hit.memory);
+                handler.post(() -> renderMemoryRows(activity, memory, memoryList, count,
+                        list, refresh[0]));
+            }, "ragmem-search").start();
+        };
+        search.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                handler.removeCallbacks(searchRun);
+                handler.postDelayed(searchRun, 350L);
+            }
+        });
+        refresh[0].run();
+
+        sectionLabel(activity, body, "CONFLICTS");
+        List<MemoryStore.Conflict> conflicts = memory.conflicts();
+        if (conflicts.isEmpty()) {
+            addEmpty(activity, body, "NO CONFLICTS");
+        } else {
+            for (MemoryStore.Conflict conflict : conflicts) {
+                body.addView(conflictRow(activity, memory, conflict),
+                        new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+        }
+
+        sectionLabel(activity, body, "CALLS");
+        List<MemoryStore.Call> calls = memory.calls(50);
+        if (calls.isEmpty()) {
+            addEmpty(activity, body, "NO CALLS");
+        } else {
+            SimpleDateFormat timeFormat = new SimpleDateFormat("MM-dd HH:mm", Locale.ENGLISH);
+            for (MemoryStore.Call call : calls) {
+                TextView row = label(activity,
+                        timeFormat.format(new Date(call.createdAt)) + "  "
+                                + call.action.toUpperCase(Locale.ROOT) + "  "
+                                + shortText(call.query, 80) + "\n"
+                                + shortText(call.detail, 140)
+                                + "  ·  " + call.latencyMs + " ms",
+                        11, Fonts.regular(), activity.getColor(R.color.ink_soft));
+                row.setLineSpacing(0f, 1.3f);
+                row.setPadding(0, dp(activity, 8), 0, dp(activity, 2));
+                body.addView(row, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+        }
+        return root;
+    }
+
+    private static void renderMemoryRows(Activity activity, MemoryService service,
+                                         LinearLayout list, TextView count,
+                                         List<MemoryStore.Memory> memories,
+                                         Runnable refresh) {
+        list.removeAllViews();
+        count.setText(memories.size() + " MEMORIES");
+        if (memories.isEmpty()) {
+            addEmpty(activity, list, "EMPTY");
+            return;
+        }
+        for (final MemoryStore.Memory memory : memories) {
+            LinearLayout item = new LinearLayout(activity);
+            item.setOrientation(LinearLayout.VERTICAL);
+            TextView content = label(activity, memory.content, 14,
+                    Fonts.regular(), activity.getColor(R.color.ink));
+            content.setLineSpacing(0f, 1.35f);
+            content.setMaxLines(6);
+            content.setEllipsize(TextUtils.TruncateAt.END);
+            item.addView(content, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout metaRow = row(activity);
+            metaRow.setGravity(Gravity.CENTER_VERTICAL);
+            metaRow.setPadding(0, dp(activity, 4), 0, dp(activity, 2));
+            String metaText = memory.type.toUpperCase(Locale.ROOT) + " · " + memory.status
+                    + (memory.source.isEmpty() ? "" : " · " + memory.source);
+            TextView meta = label(activity, metaText, 9, Fonts.bold(),
+                    activity.getColor(R.color.muted));
+            meta.setLetterSpacing(0.08f);
+            metaRow.addView(meta, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            final TextView delete = label(activity, "DELETE", 10,
+                    Fonts.bold(), activity.getColor(R.color.muted));
+            delete.setLetterSpacing(0.16f);
+            delete.setGravity(Gravity.CENTER);
+            delete.setMinWidth(dp(activity, 92));
+            delete.setPadding(dp(activity, 14), dp(activity, 8),
+                    dp(activity, 14), dp(activity, 8));
+            delete.setClickable(true);
+            PressMotion.attach(delete);
+            final boolean[] armed = {false};
+            final Runnable reset = () -> {
+                armed[0] = false;
+                delete.setText("DELETE");
+                delete.setTextColor(activity.getColor(R.color.muted));
+            };
+            delete.setOnClickListener(view -> {
+                if (!armed[0]) {
+                    armed[0] = true;
+                    delete.setText("CONFIRM");
+                    delete.setTextColor(activity.getColor(R.color.accent));
+                    delete.postDelayed(reset, 3000L);
+                    return;
+                }
+                delete.removeCallbacks(reset);
+                service.softDelete(memory.id, "ragmem");
+                refresh.run();
+            });
+            metaRow.addView(delete);
+            item.addView(metaRow, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            View divider = line(activity);
+            LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1));
+            dividerParams.topMargin = dp(activity, 10);
+            item.addView(divider, dividerParams);
+            list.addView(item);
+        }
+    }
+
+    private static TextView conflictRow(Activity activity, MemoryService service,
+                                        MemoryStore.Conflict conflict) {
+        StringBuilder preview = new StringBuilder();
+        MemoryStore.Memory fresh = service.get(conflict.newMemoryId);
+        preview.append("NEW  ").append(RichText.excerpt(
+                fresh == null ? "" : fresh.content, 120));
+        String[] oldIds = conflict.oldMemoryIds.split(",");
+        if (oldIds.length > 0) {
+            MemoryStore.Memory old = service.get(oldIds[0]);
+            preview.append("\nOLD  ").append(RichText.excerpt(
+                    old == null ? "" : old.content, 120));
+        }
+        TextView row = label(activity,
+                conflict.status.toUpperCase(Locale.ROOT) + " · "
+                        + (conflict.decision.isEmpty() ? "PENDING" : conflict.decision)
+                        + "\n" + preview,
+                12, Fonts.regular(), activity.getColor(R.color.ink_soft));
+        row.setLineSpacing(0f, 1.35f);
+        row.setPadding(0, dp(activity, 10), 0, dp(activity, 10));
+        row.setClickable(true);
+        PressMotion.attach(row);
+        row.setOnClickListener(view -> showConflictDialog(activity, service, conflict));
+        return row;
+    }
+
+    private static void showConflictDialog(Activity activity, MemoryService service,
+                                           MemoryStore.Conflict conflict) {
+        StringBuilder details = new StringBuilder();
+        MemoryStore.Memory fresh = service.get(conflict.newMemoryId);
+        details.append("NEW MEMORY\n").append(fresh == null ? "" : fresh.content).append("\n\n");
+        details.append("OLD MEMORIES\n");
+        for (String id : conflict.oldMemoryIds.split(",")) {
+            if (id.isEmpty()) continue;
+            MemoryStore.Memory old = service.get(id);
+            if (old == null) continue;
+            details.append("- ").append(old.content).append("\n");
+        }
+        details.append("\nDECISION\n").append(conflict.status.toUpperCase(Locale.ROOT))
+                .append(" · ").append(conflict.decision).append("\n");
+        details.append("RELATION\n").append(conflict.reason).append("\n\n");
+        details.append("ANALYSIS\n").append(conflict.analysis);
+
+        TextView view = new TextView(activity);
+        view.setText(details.toString());
+        view.setTextSize(13f);
+        view.setTextColor(activity.getColor(R.color.ink_soft));
+        view.setLineSpacing(0f, 1.35f);
+        view.setPadding(dp(activity, 16), dp(activity, 8),
+                dp(activity, 16), dp(activity, 8));
+        view.setTextIsSelectable(true);
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(view, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        new AlertDialog.Builder(activity)
+                .setTitle("CONFLICT ANALYSIS")
+                .setView(scroll)
+                .setPositiveButton("CLOSE", null)
+                .show();
+    }
+
+    private static void sectionLabel(Activity activity, LinearLayout parent, String value) {
+        TextView label = label(activity, value, 9, Fonts.bold(),
+                activity.getColor(R.color.accent));
+        label.setLetterSpacing(0.24f);
+        label.setPadding(0, dp(activity, 22), 0, dp(activity, 4));
+        parent.addView(label, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private static String shortText(String value, int max) {
+        if (value == null) return "";
+        String clean = value.replace('\n', ' ').trim();
+        return clean.length() <= max ? clean : clean.substring(0, max) + "…";
     }
 
     /** The report log: every reply, report, approval, form and notice in one list. */

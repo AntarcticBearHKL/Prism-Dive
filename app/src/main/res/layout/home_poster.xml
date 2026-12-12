@@ -473,47 +473,6 @@
                             android:textColor="@color/muted"
                             android:textSize="7sp" />
                     </LinearLayout>
-
-                    <View
-                        android:layout_width="1dp"
-                        android:layout_height="22dp"
-                        android:layout_gravity="center_vertical"
-                        android:background="@color/line" />
-
-                    <LinearLayout
-                        android:id="@+id/home_database_action"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/deck_action_line_bg"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:fontFamily="@font/alibaba_puhuiti_bold"
-                            android:includeFontPadding="false"
-                            android:letterSpacing="0.1"
-                            android:maxLines="1"
-                            android:text="DATABASE"
-                            android:textColor="@color/ink"
-                            android:textSize="10sp" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:fontFamily="@font/alibaba_puhuiti_bold"
-                            android:includeFontPadding="false"
-                            android:letterSpacing="0.14"
-                            android:maxLines="1"
-                            android:text="MEMORY"
-                            android:textColor="@color/muted"
-                            android:textSize="7sp" />
-                    </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>

@@ -304,7 +304,6 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private View homeAppRows;
     private View homeHistoryAction;
     private View homeRecordsAction;
-    private View homeDatabaseAction;
     private View homeIntentWant;
     private LinearLayout homeCards;
     private ScrollView homeCardsScroll;
@@ -581,7 +580,6 @@ public class MainActivity extends Activity implements LifecycleOwner {
         homeAppRows = findViewById(R.id.home_bottom_bar);
         homeHistoryAction = findViewById(R.id.home_history_action);
         homeRecordsAction = findViewById(R.id.home_records_action);
-        homeDatabaseAction = findViewById(R.id.home_database_action);
         homeIntentWant = findViewById(R.id.home_intent_want);
         nowDateView = findViewById(R.id.home_now_date);
         nowTimeView = findViewById(R.id.home_now_time);
@@ -1244,6 +1242,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         entries.add(internalApp("CALENDAR", "internal.calendar", "calendar", "c"));
         entries.add(internalApp("DIARY", "internal.diary", "diary", "d"));
         entries.add(internalApp("MONEY", "internal.money", "money", "m"));
+        entries.add(internalApp("RAGMEM", "internal.ragmem", "ragmem", "r"));
         return entries;
     }
 
@@ -2791,10 +2790,6 @@ public class MainActivity extends Activity implements LifecycleOwner {
             PressMotion.attach(homeRecordsAction, 0.985f, 0.6f);
             homeRecordsAction.setOnClickListener(view -> openReportArchive());
         }
-        if (homeDatabaseAction != null) {
-            PressMotion.attach(homeDatabaseAction, 0.985f, 0.6f);
-            homeDatabaseAction.setOnClickListener(view -> openDatabase());
-        }
         if (homeReferenceAction != null) {
             PressMotion.attach(homeReferenceAction, 0.985f, 0.6f);
             homeReferenceAction.setOnClickListener(view -> referenceCurrentSurface());
@@ -3532,8 +3527,8 @@ public class MainActivity extends Activity implements LifecycleOwner {
         openTask(task);
     }
 
-    private void openDatabase() {
-        showInternalPage(MiniApps.createDatabase(this, this::closeMiniApp),
+    private void openRagMem() {
+        showInternalPage(MiniApps.createRagMem(this, this::closeMiniApp),
                 this::closeMiniApp);
     }
 
@@ -5989,6 +5984,9 @@ public class MainActivity extends Activity implements LifecycleOwner {
                     return;
                 case "internal.money":
                     openMiniApp(MiniApps.App.LEDGER);
+                    return;
+                case "internal.ragmem":
+                    openRagMem();
                     return;
                 default:
                     break;

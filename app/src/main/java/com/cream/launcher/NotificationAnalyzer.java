@@ -43,7 +43,7 @@ final class NotificationAnalyzer {
 
     private final Context context;
     private final NotificationInsights insights;
-    private final KnowledgeStore knowledge;
+    private final MemoryService memory;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Map<String, List<NotificationCenter.Item>> pending = new HashMap<>();
@@ -63,7 +63,7 @@ final class NotificationAnalyzer {
     private NotificationAnalyzer(Context context) {
         this.context = context;
         this.insights = NotificationInsights.getInstance(context);
-        this.knowledge = KnowledgeStore.getInstance(context);
+        this.memory = MemoryService.get(context);
     }
 
     void onCaptured(NotificationCenter.Item item) {
@@ -218,10 +218,21 @@ final class NotificationAnalyzer {
                 for (int i = 0; i < ops.length() && i < 5; i++) {
                     JSONObject op = ops.optJSONObject(i);
                     if (op == null) continue;
-                    knowledge.apply(op.optString("op", "add"),
-                            op.optString("topic", ""),
-                            op.optString("content", ""),
-                            insight.appLabel + " · " + latest.title);
+                    String action = op.optString("op", "add");
+                    String topic = op.optString("topic", "");
+                    String content = op.optString("content", "");
+                    if (content.isEmpty()) continue;
+                    if ("delete".equals(action)) {
+                        List<MemoryService.Hit> hits = memory.search(
+                                topic + " " + content, 1, "notify", false);
+                        if (!hits.isEmpty()) {
+                            memory.softDelete(hits.get(0).memory.id, "notify");
+                        }
+                    } else {
+                        String value = topic.isEmpty() ? content : topic + "：" + content;
+                        memory.add(value, "fact", "notification:" + pkg,
+                                insight.appLabel + " · " + latest.title, "notify");
+                    }
                 }
             }
 
@@ -248,16 +259,15 @@ final class NotificationAnalyzer {
             text.append(i + 1).append(". 标题：").append(item.title)
                     .append("；内容：").append(item.body).append("\n");
         }
-        text.append("\n已知知识库（可能为空）：\n");
-        List<KnowledgeStore.Entry> entries = knowledge.list();
-        int shown = 0;
-        for (KnowledgeStore.Entry entry : entries) {
-            if (shown >= 24) break;
-            text.append("- ").append(entry.topic).append("：")
-                    .append(clip(entry.content, 160)).append("\n");
-            shown++;
+        text.append("\n相关长期记忆（可能为空）：\n");
+        List<MemoryService.Hit> memories = memory.search(
+                (latest.title == null ? "" : latest.title) + " "
+                        + (latest.body == null ? "" : latest.body),
+                5, "notify", false);
+        if (memories.isEmpty()) text.append("（空）\n");
+        for (MemoryService.Hit hit : memories) {
+            text.append("- ").append(clip(hit.memory.content, 200)).append("\n");
         }
-        if (shown == 0) text.append("（空）\n");
         text.append("\n只输出一个 JSON 对象，不要 Markdown、不要解释：\n")
                 .append("{\n")
                 .append("  \"summary\": \"一句话，40 字内，说明发生了什么、需要用户注意什么\",\n")
