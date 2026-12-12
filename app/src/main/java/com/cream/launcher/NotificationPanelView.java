@@ -88,8 +88,7 @@ public final class NotificationPanelView extends FrameLayout {
             content.addView(body, matchWrap());
         }
 
-        boolean showInsight = insight != null && item.id != null
-                && item.id.equals(insight.itemId);
+        boolean showInsight = insight != null;
         if (showInsight) {
             addInsight(insight, item, listener);
         } else {
