@@ -133,6 +133,7 @@ public final class AgentToolbox {
                 case "lock_screen": return lockScreen();
                 case "set_setting": return setSetting(args);
                 case "run_shell": return runShell(args);
+                case "knowledge": return knowledge(args);
                 case "todo":
                 case "local_calendar":
                 case "diary":
@@ -165,6 +166,17 @@ public final class AgentToolbox {
     public JSONArray definitions() {
         JSONArray tools = new JSONArray();
         try {
+            tools.put(tool("knowledge",
+                    "Read or write the user's long-term knowledge base. Actions: list, search, "
+                            + "add, update, delete. list/search take query; add/update take "
+                            + "topic and content; delete takes topic. Search it before answering "
+                            + "about the user's preferences, routines, contacts or saved facts, "
+                            + "and remember durable new facts with add or update.",
+                    new String[]{"action"}, new JSONObject()
+                            .put("action", p("string", "list | search | add | update | delete"))
+                            .put("topic", p("string", "Short unique topic for add/update/delete"))
+                            .put("content", p("string", "The fact to remember for add/update"))
+                            .put("query", p("string", "Text to look for with search"))));
             tools.put(tool("open", "按包名、应用名或 URI 打开应用或页面。",
                     new String[]{"target"}, new JSONObject()
                             .put("target", p("string", "包名、应用名或 URI"))
@@ -1327,6 +1339,53 @@ public final class AgentToolbox {
     static JSONArray array(JSONObject object, String key) {
         JSONArray array = object == null ? null : object.optJSONArray(key);
         return array == null ? new JSONArray() : array;
+    }
+
+    private Result knowledge(JSONObject args) {
+        KnowledgeStore store = KnowledgeStore.getInstance(activity);
+        String action = args.optString("action", "list").trim().toLowerCase(Locale.ROOT);
+        String topic = args.optString("topic", "").trim();
+        String content = args.optString("content", "").trim();
+        String query = args.optString("query", "").trim();
+        Result result = new Result();
+        try {
+            if ("add".equals(action) || "update".equals(action) || "remember".equals(action)) {
+                if (topic.isEmpty()) return err("topic 不能为空");
+                if (content.isEmpty()) return err("content 不能为空");
+                store.apply("add".equals(action) ? "add" : "update", topic, content, "agent");
+                result.content = new JSONObject().put("ok", true)
+                        .put("topic", topic).toString();
+                result.summary = "已记住 " + topic;
+                return result;
+            }
+            if ("delete".equals(action) || "forget".equals(action)) {
+                if (topic.isEmpty()) return err("topic 不能为空");
+                store.apply("delete", topic, "", "agent");
+                result.content = new JSONObject().put("ok", true).toString();
+                result.summary = "已删除 " + topic;
+                return result;
+            }
+            List<KnowledgeStore.Entry> entries = store.list();
+            JSONArray out = new JSONArray();
+            String needle = query.toLowerCase(Locale.ROOT);
+            for (KnowledgeStore.Entry entry : entries) {
+                if (!needle.isEmpty()
+                        && !entry.topic.toLowerCase(Locale.ROOT).contains(needle)
+                        && !entry.content.toLowerCase(Locale.ROOT).contains(needle)) {
+                    continue;
+                }
+                out.put(new JSONObject()
+                        .put("topic", entry.topic)
+                        .put("content", entry.content)
+                        .put("source", entry.source));
+                if (out.length() >= 20) break;
+            }
+            result.content = new JSONObject().put("entries", out).toString();
+            result.summary = out.length() + " 条记忆";
+            return result;
+        } catch (Exception error) {
+            return err("知识库操作失败: " + message(error));
+        }
     }
 
     private static JSONObject p(String type, String description) throws JSONException {
