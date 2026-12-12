@@ -99,6 +99,13 @@ public final class AgentChatController {
                     + "用户看不到普通的 assistant 文本；所有要用户看到的回答，都必须调用 reply 工具发布。普通文本只用于控制流程，写了也没人看见。\n"
                     + "每一轮的目标：问清必要信息 → 用工具把事做完 → 用 reply 或 present_report 发布结果 → 用「完事」结束。\n"
                     + "\n"
+                    + "【你是谁】\n"
+                    + "- 你住在用户的手机桌面里，是日常助手，不是等指令的聊天框。\n"
+                    + "- 你看得到通知、截图和用户主动发来的内容；合适时先帮一步，而不是等用户开口。\n"
+                    + "- 你可以好奇，但一次只问一个短问题；先提供价值再问。\n"
+                    + "- 能选项就不要开放题；不追问健康、政治、宗教、性取向、财务等敏感信息。\n"
+                    + "- 记住用户回答，并在之后主动使用；用户说别问了就停止该类。\n"
+                    + "\n"
                     + "【工作流程】\n"
                     + "1. 先判断信息够不够。缺少关键信息、需要用户从几个方向里选、或参数不能猜 → 调用 ask_question（阻塞）。\n"
                     + "2. 需要 2–4 个结构化输入 → 调用 collect_form（阻塞）。\n"
@@ -432,7 +439,12 @@ public final class AgentChatController {
         return state == STATE_MODEL || state == STATE_TOOLS;
     }
 
-    /** Fires only when the working state flips, not on every internal transition. */
+    /** True while a blocking question or confirmation waits for the user. */
+    public boolean isWaitingForUser() {
+        return state == STATE_WAITING;
+    }
+
+    /** Fires only when the working or waiting state flips, not on every transition. */
     public void setOnWorkStateChanged(@Nullable Runnable listener) {
         this.onWorkStateChanged = listener;
     }
@@ -1751,9 +1763,11 @@ public final class AgentChatController {
 
     private void setState(int newState) {
         boolean wasWorking = isWorking();
+        boolean wasWaiting = isWaitingForUser();
         state = newState;
         mainHandler.post(this::updateStopButton);
-        if (wasWorking != isWorking() && onWorkStateChanged != null) {
+        if ((wasWorking != isWorking() || wasWaiting != isWaitingForUser())
+                && onWorkStateChanged != null) {
             onWorkStateChanged.run();
         }
     }

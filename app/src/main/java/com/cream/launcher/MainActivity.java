@@ -199,7 +199,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private LinearLayout homeTaskList;
     private String homeSurfaceId;
     private String lastReplySurfaceId;
-    private int lastNotificationCount;
+    private int lastNotificationCount = -1;
     private View composeLayer;
     private LinearLayout composePanel;
     private VerticalMastheadView composePerceive;
@@ -240,7 +240,13 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private LoadingDotsView homeVoiceDots;
     private SurfaceDotsView homePagerDots;
     private TextView homePagerCount;
+    private View homeWorkGroup;
+    private TextView homeWorkDot;
+    private TextView homeWorkText;
+    private android.animation.ValueAnimator workPulse;
     private SurfaceDeckView homeDeck;
+    private String activePreferenceId;
+    private boolean preferenceJustStarted;
     private View homeReferenceAction;
     private TextView homeReferenceLabel;
     private View homeOpenAction;
@@ -519,6 +525,11 @@ public class MainActivity extends Activity implements LifecycleOwner {
         homeVoiceDots = findViewById(R.id.home_voice_dots);
         homePagerDots = findViewById(R.id.home_pager_dots);
         homePagerCount = findViewById(R.id.home_pager_count);
+        homeWorkGroup = findViewById(R.id.home_work_group);
+        homeWorkDot = findViewById(R.id.home_work_dot);
+        homeWorkText = findViewById(R.id.home_work_text);
+        activePreferenceId = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .getString("pref_active", null);
         homeReferenceAction = findViewById(R.id.home_reference_action);
         homeReferenceLabel = findViewById(R.id.home_reference_label);
         homeOpenAction = findViewById(R.id.home_open_action);
@@ -1243,6 +1254,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         entries.add(internalApp("DIARY", "internal.diary", "diary", "d"));
         entries.add(internalApp("MONEY", "internal.money", "money", "m"));
         entries.add(internalApp("RAGMEM", "internal.ragmem", "ragmem", "r"));
+        entries.add(internalApp("PROACTIVE", "internal.proactive", "proactive", "p"));
         return entries;
     }
 
@@ -1571,6 +1583,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
         setupActionRow(homePerceiveRow, "I PERCEIVE", view -> {}, null, false, true);
         setupSwipeUp(homePerceiveRow, false);
         setupHomeAppRows();
+        refreshWorkIndicator();
 
         homeContent.addOnLayoutChangeListener(
                 (view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
@@ -2794,6 +2807,9 @@ public class MainActivity extends Activity implements LifecycleOwner {
             PressMotion.attach(homeReferenceAction, 0.985f, 0.6f);
             homeReferenceAction.setOnClickListener(view -> referenceCurrentSurface());
         }
+        if (homeWorkGroup != null) {
+            homeWorkGroup.setOnClickListener(view -> showWorkingTasks());
+        }
         if (homeArchiveAction != null) {
             PressMotion.attach(homeArchiveAction, 0.985f, 0.6f);
             homeArchiveAction.setOnClickListener(view -> archiveCurrentSurface());
@@ -2832,12 +2848,16 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private static final int MAX_HOME_SURFACES = 8;
     private static final int MAX_HOME_NOTICES = 60;
     private static final String NOTICE_PREFIX = "notice:";
+    private static final String PREFERENCE_PREFIX = "pref:";
 
     private void refreshHomeCards() {
         if (homeTaskList == null) return;
         homeTaskList.removeAllViews();
         List<NotificationCenter.Item> notices = notificationCenter == null
                 ? new ArrayList<>() : notificationCenter.list();
+        // Notifications that were already sitting there when the launcher
+        // started are not "fresh"; only arrivals after that take the stage.
+        if (lastNotificationCount < 0) lastNotificationCount = notices.size();
         boolean newNotifications = notices.size() > lastNotificationCount;
         lastNotificationCount = notices.size();
 
@@ -2868,6 +2888,25 @@ public class MainActivity extends Activity implements LifecycleOwner {
         surfaces.addAll(0, noticeSurfaces);
         if (surfaces.size() > MAX_HOME_SURFACES + MAX_HOME_NOTICES) {
             surfaces = new ArrayList<>(surfaces.subList(0, MAX_HOME_SURFACES + MAX_HOME_NOTICES));
+        }
+        preferenceJustStarted = false;
+        MemoryStore.Preference preference = nextPreference();
+        if (preference != null) {
+            AgentSurface ask = new AgentSurface();
+            ask.id = PREFERENCE_PREFIX + preference.id;
+            ask.type = AgentSurface.TYPE_QUESTION;
+            ask.title = "A SMALL QUESTION";
+            ask.scope = AgentSurface.SCOPE_HOME;
+            ask.status = AgentSurface.STATUS_ACTIVE;
+            try {
+                ask.payload.put("candidate_id", preference.id);
+                ask.payload.put("question", preference.question);
+                ask.payload.put("evidence", preference.evidence);
+                ask.payload.put("attribute", preference.attribute);
+                ask.payload.put("value", preference.value);
+            } catch (Exception ignored) {
+            }
+            surfaces.add(0, ask);
         }
         if (surfaces.isEmpty()) {
             homeSurfaceId = null;
@@ -2925,7 +2964,21 @@ public class MainActivity extends Activity implements LifecycleOwner {
             lastReplySurfaceId = replyId;
         } else if (newNotifications && !currentWaiting && firstWaiting < 0
                 && !currentReply) {
-            // A freshly captured notification takes the stage first.
+            // A freshly captured notification takes the stage first, unless a
+            // curiosity question was just put in front of the deck.
+            start = 0;
+            if (surfaces.get(0).id.startsWith(PREFERENCE_PREFIX)) {
+                for (int i = 0; i < surfaces.size(); i++) {
+                    if (surfaces.get(i).id.startsWith(NOTICE_PREFIX)) {
+                        start = i;
+                        break;
+                    }
+                }
+            }
+            homeSurfaceId = surfaces.get(start).id;
+        }
+        if (preferenceJustStarted && !newReply && firstWaiting < 0) {
+            // A new curiosity question is the one thing this refresh is for.
             start = 0;
             homeSurfaceId = surfaces.get(0).id;
         }
@@ -2935,6 +2988,15 @@ public class MainActivity extends Activity implements LifecycleOwner {
         deck.setSurfaces(deckSurfaces, start, new SurfaceDeckView.Host() {
             @Override
             public View createContent(AgentSurface surface) {
+                if (surface != null && surface.id.startsWith(PREFERENCE_PREFIX)) {
+                    MemoryStore.Preference preference = MemoryService.get(MainActivity.this)
+                            .store().preference(surface.payload.optString("candidate_id"));
+                    if (preference != null) {
+                        return new ProactiveQuestionView(MainActivity.this, preference,
+                                MainActivity.this::answerPreference);
+                    }
+                    return null;
+                }
                 if (surface != null
                         && AgentSurface.TYPE_NOTIFICATION.equals(surface.type)) {
                     NotificationCenter.Item item = notificationSurfaces.get(surface.id);
@@ -2964,7 +3026,8 @@ public class MainActivity extends Activity implements LifecycleOwner {
             @Override
             public boolean isFullCard(AgentSurface surface) {
                 return surface != null
-                        && AgentSurface.TYPE_NOTIFICATION.equals(surface.type);
+                        && (AgentSurface.TYPE_NOTIFICATION.equals(surface.type)
+                        || surface.id.startsWith(PREFERENCE_PREFIX));
             }
 
             @Override
@@ -2993,7 +3056,68 @@ public class MainActivity extends Activity implements LifecycleOwner {
         return currentHomeSurface;
     }
 
-    private void updateHomePager(int selected, int count) {        if (homePagerDots != null) homePagerDots.setDots(count, selected);
+    private MemoryStore.Preference nextPreference() {
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        if (!prefs.getBoolean("pref_curiosity", true)) return null;
+        MemoryStore store = MemoryService.get(this).store();
+        if (activePreferenceId != null) {
+            MemoryStore.Preference active = store.preference(activePreferenceId);
+            if (active != null && "pending".equals(active.status)) return active;
+            activePreferenceId = null;
+        }
+        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).format(new Date());
+        if (today.equals(prefs.getString("pref_ask_day", ""))) return null;
+        MemoryStore.Preference candidate = store.topPreference();
+        if (candidate == null) return null;
+        activePreferenceId = candidate.id;
+        preferenceJustStarted = true;
+        prefs.edit().putString("pref_ask_day", today)
+                .putString("pref_active", candidate.id).apply();
+        return candidate;
+    }
+
+    private void answerPreference(MemoryStore.Preference preference, String action) {
+        if (preference == null) return;
+        MemoryStore store = MemoryService.get(this).store();
+        if ("remember".equals(action)) {
+            store.setPreferenceStatus(preference.id, "confirmed");
+            clearActivePreference();
+            refreshHomeCards();
+            String content = preference.attribute == null || preference.attribute.isEmpty()
+                    ? preference.value
+                    : preference.attribute + "：" + preference.value;
+            new Thread(() -> MemoryService.get(this).add(content,
+                    "preference", "user", "asked", "proactive"),
+                    "preference-add").start();
+        } else if ("reject".equals(action)) {
+            store.setPreferenceStatus(preference.id, "rejected");
+            clearActivePreference();
+            refreshHomeCards();
+        } else if ("mute".equals(action)) {
+            store.mutePreferenceAttribute(preference.attribute);
+            android.content.SharedPreferences prefs =
+                    getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            java.util.Set<String> muted = new java.util.HashSet<>(
+                    prefs.getStringSet("pref_muted_attributes",
+                            new java.util.HashSet<>()));
+            muted.add(preference.attribute.toLowerCase(Locale.ROOT));
+            prefs.edit().putStringSet("pref_muted_attributes", muted).apply();
+            clearActivePreference();
+            refreshHomeCards();
+        } else {
+            clearActivePreference();
+            refreshHomeCards();
+        }
+    }
+
+    private void clearActivePreference() {
+        activePreferenceId = null;
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit().remove("pref_active").apply();
+    }
+
+    private void updateHomePager(int selected, int count) {
+        if (homePagerDots != null) homePagerDots.setDots(count, selected);
         if (homePagerCount != null) {
             if (count > 0) {
                 homePagerCount.setText(String.format(Locale.ENGLISH,
@@ -3004,9 +3128,12 @@ public class MainActivity extends Activity implements LifecycleOwner {
                 homePagerCount.setVisibility(View.GONE);
             }
         }
-        boolean enabled = count > 0;
+        AgentSurface surface = count > 0 ? stagedSurface() : null;
+        boolean preference = surface != null && surface.id.startsWith(PREFERENCE_PREFIX);
+        boolean enabled = count > 0 && !preference;
         if (homeSurfaceActions != null) {
-            homeSurfaceActions.setVisibility(enabled ? View.VISIBLE : View.INVISIBLE);
+            homeSurfaceActions.setVisibility(count > 0 && !preference
+                    ? View.VISIBLE : View.INVISIBLE);
         }
         for (View action : new View[]{homeReferenceAction, homeOpenAction, homeArchiveAction}) {
             if (action == null) continue;
@@ -3019,6 +3146,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private void referenceCurrentSurface() {
         AgentSurface surface = stagedSurface();
         if (surface == null) return;
+        if (surface.id.startsWith(PREFERENCE_PREFIX)) return;
         if (surface.id.equals(referencedSurfaceId)) {
             clearReference();
             return;
@@ -3069,6 +3197,11 @@ public class MainActivity extends Activity implements LifecycleOwner {
                 ? "null" : homeDeck.getCurrentSurface().id)
                 + " cached=" + (currentHomeSurface == null ? "null" : currentHomeSurface.id));
         if (surface == null) return;
+        if (surface.id.startsWith(PREFERENCE_PREFIX)) {
+            clearActivePreference();
+            refreshHomeCards();
+            return;
+        }
         NotificationCenter.Item notice = notificationSurfaces.get(surface.id);
         if (notice != null) {
             if (notificationCenter != null) notificationCenter.remove(notice.id);
@@ -3123,6 +3256,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private void openCurrentSurface() {
         AgentSurface surface = stagedSurface();
         if (surface == null) return;
+        if (surface.id.startsWith(PREFERENCE_PREFIX)) return;
         NotificationCenter.Item notice = notificationSurfaces.get(surface.id);
         if (notice != null) {
             openNotificationItem(notice);
@@ -3530,6 +3664,11 @@ public class MainActivity extends Activity implements LifecycleOwner {
 
     private void openRagMem() {
         showInternalPage(MiniApps.createRagMem(this, this::closeMiniApp),
+                this::closeMiniApp);
+    }
+
+    private void openProactive() {
+        showInternalPage(MiniApps.createProactive(this, this::closeMiniApp),
                 this::closeMiniApp);
     }
 
@@ -4191,7 +4330,75 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private void refreshHomeFeed() {
         updateNowClock();
         refreshHomeCards();
+        refreshWorkIndicator();
         updateSystemGestureExclusion();
+    }
+
+    private void refreshWorkIndicator() {
+        int working = 0;
+        int waiting = 0;
+        for (AgentTask task : tasks) {
+            if (task.controller == null) continue;
+            if (task.controller.isWorking()) working++;
+            else if (task.controller.isWaitingForUser()) waiting++;
+        }
+        if (homeWorkGroup == null || homeWorkText == null) return;
+        if (working + waiting == 0) {
+            homeWorkGroup.setVisibility(View.GONE);
+            stopWorkPulse();
+            return;
+        }
+        homeWorkGroup.setVisibility(View.VISIBLE);
+        StringBuilder label = new StringBuilder();
+        if (working > 0) label.append(working).append(" WORKING");
+        if (waiting > 0) {
+            if (label.length() > 0) label.append(" · ");
+            label.append(waiting).append(" WAITING");
+        }
+        homeWorkText.setText(label.toString());
+        homeWorkText.setTextColor(getColor(working > 0 ? R.color.ink_soft : R.color.accent));
+        if (working > 0) startWorkPulse();
+        else stopWorkPulse();
+    }
+
+    private void startWorkPulse() {
+        if (homeWorkDot == null) return;
+        if (workPulse == null) {
+            workPulse = android.animation.ValueAnimator.ofFloat(1f, 0.25f);
+            workPulse.setDuration(700L);
+            workPulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+            workPulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            workPulse.addUpdateListener(
+                    animation -> homeWorkDot.setAlpha((float) animation.getAnimatedValue()));
+        }
+        if (!workPulse.isStarted()) workPulse.start();
+    }
+
+    private void stopWorkPulse() {
+        if (workPulse != null) workPulse.cancel();
+        if (homeWorkDot != null) homeWorkDot.setAlpha(1f);
+    }
+
+    private void showWorkingTasks() {
+        List<AgentTask> active = new ArrayList<>();
+        for (AgentTask task : tasks) {
+            if (task.controller != null
+                    && (task.controller.isWorking() || task.controller.isWaitingForUser())) {
+                active.add(task);
+            }
+        }
+        if (active.isEmpty()) return;
+        String[] labels = new String[active.size()];
+        for (int i = 0; i < active.size(); i++) {
+            AgentTask task = active.get(i);
+            labels[i] = task.title + (task.controller.isWaitingForUser()
+                    ? "  ·  WAITING" : "");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("WORKING")
+                .setItems(labels, (dialog, which) -> openTask(active.get(which)))
+                .setNegativeButton("CLOSE", null)
+                .show();
     }
 
     private void styleFeatured(AgentTask task, int index) {
@@ -5524,6 +5731,8 @@ public class MainActivity extends Activity implements LifecycleOwner {
         task.controller = new AgentChatController(this, page, agentHost,
                 () -> removeTask(task), this::closeTask,
                 content -> updateTaskExcerpt(task, content), this::persistThreads);
+        task.controller.setOnWorkStateChanged(
+                () -> mainHandler.post(this::refreshWorkIndicator));
         page.findViewById(R.id.agent_back).setOnClickListener(view -> closeTask());
         page.setVisibility(View.GONE);
         agentPageHost.addView(page, new FrameLayout.LayoutParams(
@@ -5697,6 +5906,7 @@ public class MainActivity extends Activity implements LifecycleOwner {
 
     private void removeTask(AgentTask task) {
         if (task == null) return;
+        mainHandler.post(this::refreshWorkIndicator);
         if (task == referencedTask) {
             clearReference();
         }
@@ -5988,6 +6198,9 @@ public class MainActivity extends Activity implements LifecycleOwner {
                     return;
                 case "internal.ragmem":
                     openRagMem();
+                    return;
+                case "internal.proactive":
+                    openProactive();
                     return;
                 default:
                     break;

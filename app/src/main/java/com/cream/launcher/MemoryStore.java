@@ -9,12 +9,13 @@ import android.database.sqlite.SQLiteOpenHelper;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /** SQLite-backed RAG memory: versions, conflicts, calls and vectors. */
 final class MemoryStore extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "ragmem.db";
-    private static final int DB_VERSION = 1;
+    private static final int DB_VERSION = 2;
     private static volatile MemoryStore instance;
 
     static final class Memory {
@@ -59,6 +60,19 @@ final class MemoryStore extends SQLiteOpenHelper {
         long createdAt;
     }
 
+    static final class Preference {
+        String id = "";
+        String attribute = "";
+        String value = "";
+        String question = "";
+        String evidence = "";
+        String source = "";
+        String status = "pending";
+        double confidence;
+        long createdAt;
+        long updatedAt;
+    }
+
     static synchronized MemoryStore get(Context context) {
         if (instance == null) {
             instance = new MemoryStore(context.getApplicationContext());
@@ -86,11 +100,19 @@ final class MemoryStore extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE memory_calls ("
                 + "id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT, action TEXT,"
                 + "query TEXT, detail TEXT, latency_ms INTEGER, created_at INTEGER)");
+        createPreferences(db);
+    }
+
+    private void createPreferences(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS preference_candidates ("
+                + "id TEXT PRIMARY KEY, attribute TEXT, value TEXT, question TEXT,"
+                + "evidence TEXT, source TEXT, status TEXT, confidence REAL,"
+                + "created_at INTEGER, updated_at INTEGER)");
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        // v1 has no migrations yet.
+        if (oldVersion < 2) createPreferences(db);
     }
 
     synchronized void insert(Memory memory) {
@@ -254,6 +276,131 @@ final class MemoryStore extends SQLiteOpenHelper {
             }
         }
         return out;
+    }
+
+    synchronized void insertPreference(Preference preference) {
+        getWritableDatabase().insertWithOnConflict("preference_candidates", null,
+                preferenceValues(preference), SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    synchronized void updatePreference(Preference preference) {
+        getWritableDatabase().update("preference_candidates", preferenceValues(preference),
+                "id=?", new String[]{preference.id});
+    }
+
+    synchronized void setPreferenceStatus(String id, String status) {
+        ContentValues values = new ContentValues();
+        values.put("status", status);
+        values.put("updated_at", System.currentTimeMillis());
+        getWritableDatabase().update("preference_candidates", values,
+                "id=?", new String[]{id});
+    }
+
+    /** Muting a category also silences every pending question of that category. */
+    synchronized void mutePreferenceAttribute(String attribute) {
+        if (attribute == null || attribute.isEmpty()) return;
+        ContentValues values = new ContentValues();
+        values.put("status", "muted");
+        values.put("updated_at", System.currentTimeMillis());
+        getWritableDatabase().update("preference_candidates", values,
+                "status='pending' AND lower(attribute)=?",
+                new String[]{attribute.toLowerCase(Locale.ROOT)});
+    }
+
+    private ContentValues preferenceValues(Preference preference) {
+        ContentValues values = new ContentValues();
+        values.put("id", preference.id);
+        values.put("attribute", preference.attribute);
+        values.put("value", preference.value);
+        values.put("question", preference.question);
+        values.put("evidence", preference.evidence);
+        values.put("source", preference.source);
+        values.put("status", preference.status);
+        values.put("confidence", preference.confidence);
+        values.put("created_at", preference.createdAt);
+        values.put("updated_at", preference.updatedAt);
+        return values;
+    }
+
+    synchronized Preference preference(String id) {
+        if (id == null || id.isEmpty()) return null;
+        try (Cursor cursor = getReadableDatabase().query("preference_candidates", null,
+                "id=?", new String[]{id}, null, null, null, "1")) {
+            return cursor.moveToFirst() ? readPreference(cursor) : null;
+        }
+    }
+
+    synchronized List<Preference> preferences() {
+        return queryPreferences(null);
+    }
+
+    synchronized List<Preference> pendingPreferences() {
+        return queryPreferences("status='pending'");
+    }
+
+    synchronized Preference topPreference() {
+        try (Cursor cursor = getReadableDatabase().query("preference_candidates", null,
+                "status='pending'", null, null, null,
+                "confidence DESC, updated_at DESC", "1")) {
+            return cursor.moveToFirst() ? readPreference(cursor) : null;
+        }
+    }
+
+    synchronized void upsertPreference(Preference incoming) {
+        if (incoming == null) return;
+        Preference existing = null;
+        for (Preference preference : queryPreferences(null)) {
+            if (preference.attribute.equalsIgnoreCase(incoming.attribute)
+                    && preference.value.equalsIgnoreCase(incoming.value)) {
+                existing = preference;
+                break;
+            }
+        }
+        if (existing == null) {
+            insertPreference(incoming);
+            return;
+        }
+        if ("rejected".equals(existing.status) || "muted".equals(existing.status)
+                || "confirmed".equals(existing.status)) {
+            return;
+        }
+        existing.confidence = Math.min(0.92,
+                Math.max(existing.confidence, incoming.confidence) + 0.04);
+        if (incoming.question != null && !incoming.question.isEmpty()) {
+            existing.question = incoming.question;
+        }
+        if (incoming.evidence != null && !incoming.evidence.isEmpty()
+                && !existing.evidence.contains(incoming.evidence)) {
+            existing.evidence = existing.evidence.isEmpty()
+                    ? incoming.evidence
+                    : existing.evidence + "；" + incoming.evidence;
+        }
+        existing.updatedAt = System.currentTimeMillis();
+        updatePreference(existing);
+    }
+
+    private List<Preference> queryPreferences(String where) {
+        List<Preference> out = new ArrayList<>();
+        try (Cursor cursor = getReadableDatabase().query("preference_candidates", null,
+                where, null, null, null, "updated_at DESC")) {
+            while (cursor.moveToNext()) out.add(readPreference(cursor));
+        }
+        return out;
+    }
+
+    private Preference readPreference(Cursor cursor) {
+        Preference preference = new Preference();
+        preference.id = cursor.getString(cursor.getColumnIndexOrThrow("id"));
+        preference.attribute = cursor.getString(cursor.getColumnIndexOrThrow("attribute"));
+        preference.value = cursor.getString(cursor.getColumnIndexOrThrow("value"));
+        preference.question = cursor.getString(cursor.getColumnIndexOrThrow("question"));
+        preference.evidence = cursor.getString(cursor.getColumnIndexOrThrow("evidence"));
+        preference.source = cursor.getString(cursor.getColumnIndexOrThrow("source"));
+        preference.status = cursor.getString(cursor.getColumnIndexOrThrow("status"));
+        preference.confidence = cursor.getDouble(cursor.getColumnIndexOrThrow("confidence"));
+        preference.createdAt = cursor.getLong(cursor.getColumnIndexOrThrow("created_at"));
+        preference.updatedAt = cursor.getLong(cursor.getColumnIndexOrThrow("updated_at"));
+        return preference;
     }
 
     private Memory read(Cursor cursor) {

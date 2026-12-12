@@ -236,6 +236,41 @@ final class NotificationAnalyzer {
                 }
             }
 
+            JSONArray prefs = root.optJSONArray("preferences");
+            if (prefs != null) {
+                java.util.Set<String> muted = context.getSharedPreferences(
+                                PREFS, Context.MODE_PRIVATE)
+                        .getStringSet("pref_muted_attributes", new java.util.HashSet<>());
+                for (int i = 0; i < prefs.length() && i < 3; i++) {
+                    JSONObject source = prefs.optJSONObject(i);
+                    if (source == null) continue;
+                    String attribute = clip(source.optString("attribute", ""), 60).trim();
+                    String value = clip(source.optString("value", ""), 240).trim();
+                    if (attribute.isEmpty() || value.isEmpty()) continue;
+                    if (muted.contains(attribute.toLowerCase(Locale.ROOT))) continue;
+                    double confidence = Math.max(0.25,
+                            Math.min(0.8, source.optDouble("confidence", 0.45)));
+                    MemoryStore.Preference preference = new MemoryStore.Preference();
+                    preference.id = java.util.UUID.randomUUID().toString();
+                    preference.attribute = attribute;
+                    preference.value = value;
+                    preference.evidence = clip(source.optString("evidence", ""), 240);
+                    preference.question = clip(source.optString("question", ""), 200);
+                    if (preference.question.isEmpty()) {
+                        preference.question = "我注意到"
+                                + clip(preference.evidence.isEmpty()
+                                ? value : preference.evidence, 60)
+                                + "，要记住「" + clip(value, 40) + "」吗？";
+                    }
+                    preference.source = insight.appLabel;
+                    preference.status = "pending";
+                    preference.confidence = confidence;
+                    preference.createdAt = System.currentTimeMillis();
+                    preference.updatedAt = preference.createdAt;
+                    memory.store().upsertPreference(preference);
+                }
+            }
+
             insights.put(insight);
         } catch (Exception error) {
             Log.w(TAG, "Notification analysis failed", error);
@@ -280,6 +315,11 @@ final class NotificationAnalyzer {
                 .append("  \"knowledge\": [\n")
                 .append("    {\"op\": \"add|update|delete\", \"topic\": \"简短主题\", ")
                 .append("\"content\": \"值得长期记住的事实\"}\n")
+                .append("  ],\n")
+                .append("  \"preferences\": [\n")
+                .append("    {\"attribute\": \"饮品偏好\", \"value\": \"喜欢茉莉花茶，不加糖\", ")
+                .append("\"confidence\": 0.65, \"evidence\": \"最近三次都点这个\", ")
+                .append("\"question\": \"我注意到你常点茉莉花茶，要记住吗？\"}\n")
                 .append("  ]\n")
                 .append("}\n\n")
                 .append("规则：\n")
@@ -288,6 +328,8 @@ final class NotificationAnalyzer {
                 .append("- 聊天软件要说明是谁说了什么，reply 要结合上下文。\n")
                 .append("- 只有长期有用的事实才写 knowledge；验证码、促销、临时状态都不要写。")
                 .append("update/delete 的 topic 必须与已知知识库完全一致。\n")
+                .append("- preferences 只写稳定的个人偏好，0-2 条；健康、政治、宗教、")
+                .append("性取向、财务等敏感内容不要写；没有就空数组。confidence 用 0.3-0.8。\n")
                 .append("- 不要输出 JSON 以外的任何字符。");
         return text.toString();
     }

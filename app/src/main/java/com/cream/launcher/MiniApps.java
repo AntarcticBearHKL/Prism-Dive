@@ -675,6 +675,219 @@ public final class MiniApps {
         return clean.length() <= max ? clean : clean.substring(0, max) + "…";
     }
 
+    /** PROACTIVE: curiosity settings, preference candidates and the timeline. */
+    public static View createProactive(Activity activity, Runnable onBack) {
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(activity.getColor(R.color.cream));
+        root.setPadding(dp(activity, 20), 0, dp(activity, 20), 0);
+
+        LinearLayout bar = row(activity);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(0, dp(activity, 16), 0, dp(activity, 12));
+        TextView back = label(activity, "BACK", 10, Fonts.bold(),
+                activity.getColor(R.color.muted));
+        back.setLetterSpacing(0.18f);
+        back.setClickable(true);
+        PressMotion.attach(back);
+        back.setOnClickListener(view -> onBack.run());
+        bar.addView(back, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        View spacer = new View(activity);
+        bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView title = label(activity, "PROACTIVE", 10, Fonts.bold(),
+                activity.getColor(R.color.ink_soft));
+        title.setLetterSpacing(0.16f);
+        bar.addView(title);
+        root.addView(bar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(line(activity), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1)));
+
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setFillViewport(true);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(0, dp(activity, 6), 0, dp(activity, 24));
+        scroll.addView(body, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        final MemoryService memory = MemoryService.get(activity);
+        final MemoryStore store = memory.store();
+        final android.content.SharedPreferences prefs =
+                activity.getSharedPreferences("cream_launcher", Activity.MODE_PRIVATE);
+        final Runnable[] render = new Runnable[1];
+        render[0] = () -> {
+            body.removeAllViews();
+
+            sectionLabel(activity, body, "CURIOSITY");
+            boolean curiosity = prefs.getBoolean("pref_curiosity", true);
+            TextView toggle = label(activity,
+                    "ASK ABOUT PREFERENCES   " + (curiosity ? "ON" : "OFF"),
+                    12, Fonts.bold(),
+                    activity.getColor(curiosity ? R.color.accent : R.color.muted));
+            toggle.setLetterSpacing(0.06f);
+            toggle.setPadding(0, dp(activity, 8), 0, dp(activity, 8));
+            toggle.setClickable(true);
+            PressMotion.attach(toggle);
+            toggle.setOnClickListener(view -> {
+                boolean next = !prefs.getBoolean("pref_curiosity", true);
+                prefs.edit().putBoolean("pref_curiosity", next).apply();
+                render[0].run();
+            });
+            body.addView(toggle, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView note = label(activity,
+                    "At most one question a day. A muted category stays quiet.",
+                    11, Fonts.regular(), activity.getColor(R.color.muted));
+            note.setLineSpacing(0f, 1.35f);
+            body.addView(note, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            sectionLabel(activity, body, "PENDING");
+            List<MemoryStore.Preference> pending = store.pendingPreferences();
+            if (pending.isEmpty()) {
+                addEmpty(activity, body, "NO PENDING QUESTIONS");
+            } else {
+                for (final MemoryStore.Preference preference : pending) {
+                    TextView meta = label(activity,
+                            preference.attribute.toUpperCase(Locale.ROOT) + "  ·  "
+                                    + Math.round(preference.confidence * 100) + "%",
+                            9, Fonts.bold(), activity.getColor(R.color.accent));
+                    meta.setLetterSpacing(0.14f);
+                    meta.setPadding(0, dp(activity, 12), 0, 0);
+                    body.addView(meta, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
+                    TextView question = label(activity,
+                            preference.question == null || preference.question.isEmpty()
+                                    ? preference.value : preference.question,
+                            14, Fonts.regular(), activity.getColor(R.color.ink));
+                    question.setLineSpacing(0f, 1.35f);
+                    question.setPadding(0, dp(activity, 4), 0, 0);
+                    body.addView(question, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
+                    TextView value = label(activity, "REMEMBER: " + preference.value, 10,
+                            Fonts.regular(), activity.getColor(R.color.ink_soft));
+                    value.setLineSpacing(0f, 1.3f);
+                    value.setPadding(0, dp(activity, 4), 0, 0);
+                    body.addView(value, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
+                    if (!preference.evidence.isEmpty()) {
+                        TextView evidence = label(activity, "WHY: " + preference.evidence, 10,
+                                Fonts.regular(), activity.getColor(R.color.muted));
+                        evidence.setPadding(0, dp(activity, 4), 0, 0);
+                        body.addView(evidence, new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT));
+                    }
+
+                    LinearLayout actions = row(activity);
+                    actions.setGravity(Gravity.CENTER_VERTICAL);
+                    actions.setPadding(0, dp(activity, 6), 0, 0);
+                    actions.addView(proactiveAction(activity, "REMEMBER", true, () -> {
+                        store.setPreferenceStatus(preference.id, "confirmed");
+                        prefs.edit().remove("pref_active").apply();
+                        String content = preference.attribute == null
+                                || preference.attribute.isEmpty()
+                                ? preference.value
+                                : preference.attribute + "：" + preference.value;
+                        new Thread(() -> memory.add(content, "preference",
+                                "user", "asked", "proactive"), "preference-add").start();
+                        render[0].run();
+                    }), new LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    actions.addView(proactiveAction(activity, "NOT QUITE", false, () -> {
+                        store.setPreferenceStatus(preference.id, "rejected");
+                        prefs.edit().remove("pref_active").apply();
+                        render[0].run();
+                    }), new LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    actions.addView(proactiveAction(activity, "MUTE", false, () -> {
+                        store.mutePreferenceAttribute(preference.attribute);
+                        java.util.Set<String> muted = new java.util.HashSet<>(
+                                prefs.getStringSet("pref_muted_attributes",
+                                        new java.util.HashSet<>()));
+                        muted.add(preference.attribute.toLowerCase(Locale.ROOT));
+                        prefs.edit().putStringSet("pref_muted_attributes", muted).apply();
+                        prefs.edit().remove("pref_active").apply();
+                        render[0].run();
+                    }), new LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    body.addView(actions, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
+                    View divider = line(activity);
+                    LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1));
+                    dividerParams.topMargin = dp(activity, 10);
+                    body.addView(divider, dividerParams);
+                }
+            }
+
+            sectionLabel(activity, body, "ANSWERS");
+            List<MemoryStore.Preference> all = store.preferences();
+            int answered = 0;
+            for (MemoryStore.Preference preference : all) {
+                if ("pending".equals(preference.status)) continue;
+                TextView row = label(activity,
+                        preference.status.toUpperCase(Locale.ROOT) + "  ·  "
+                                + preference.attribute + "：" + preference.value,
+                        11, Fonts.regular(), activity.getColor(R.color.ink_soft));
+                row.setLineSpacing(0f, 1.3f);
+                row.setPadding(0, dp(activity, 6), 0, 0);
+                body.addView(row, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+                answered++;
+            }
+            if (answered == 0) addEmpty(activity, body, "NOTHING YET");
+
+            sectionLabel(activity, body, "ACTIVITY");
+            List<MemoryStore.Call> calls = memory.calls(30);
+            if (calls.isEmpty()) {
+                addEmpty(activity, body, "NO ACTIVITY");
+            } else {
+                SimpleDateFormat timeFormat = new SimpleDateFormat(
+                        "MM-dd HH:mm", Locale.ENGLISH);
+                for (MemoryStore.Call call : calls) {
+                    TextView row = label(activity,
+                            timeFormat.format(new Date(call.createdAt)) + "  "
+                                    + call.action.toUpperCase(Locale.ROOT) + "  "
+                                    + shortText(call.query, 70) + "\n"
+                                    + shortText(call.detail, 120),
+                            11, Fonts.regular(), activity.getColor(R.color.ink_soft));
+                    row.setLineSpacing(0f, 1.3f);
+                    row.setPadding(0, dp(activity, 8), 0, 0);
+                    body.addView(row, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
+                }
+            }
+        };
+        render[0].run();
+        return root;
+    }
+
+    private static TextView proactiveAction(Activity activity, String value,
+                                             boolean primary, Runnable action) {
+        TextView view = label(activity, value, 9, Fonts.bold(),
+                activity.getColor(primary ? R.color.accent : R.color.muted));
+        view.setLetterSpacing(0.14f);
+        view.setPadding(0, dp(activity, 10), 0, dp(activity, 10));
+        view.setClickable(true);
+        PressMotion.attach(view);
+        view.setOnClickListener(clicked -> action.run());
+        return view;
+    }
+
     /** The report log: every reply, report, approval, form and notice in one list. */
     public static View createReportLog(Activity activity, List<ReportEntry> entries,
                                        Runnable onBack) {
