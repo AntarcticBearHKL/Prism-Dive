@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -766,6 +767,60 @@ public final class CreamAccessibilityService extends AccessibilityService {
         Snapshot snapshot = lastSnapshot;
         if (snapshot == null || eid == null) return null;
         return snapshot.nodes.get(eid);
+    }
+
+    /** Async screenshot callback used by the live screen stream. */
+    public interface ScreenshotRequestCallback {
+        void onSuccess(Bitmap bitmap);
+
+        void onFailure(int failureCode);
+    }
+
+    /**
+     * Requests one accessibility screenshot without MediaProjection and without
+     * any system consent dialog. Callbacks run on {@code callbackExecutor}.
+     * The platform enforces a 333ms minimum interval between screenshots.
+     */
+    public void requestScreenshot(Executor callbackExecutor, ScreenshotRequestCallback callback) {
+        if (callback == null) return;
+        final Executor executor = callbackExecutor != null
+                ? callbackExecutor
+                : command -> mainHandler.post(command);
+        Runnable request = () -> {
+            try {
+                takeScreenshot(Display.DEFAULT_DISPLAY, executor, new TakeScreenshotCallback() {
+                    @Override
+                    public void onSuccess(ScreenshotResult result) {
+                        Bitmap copy = null;
+                        try {
+                            HardwareBuffer buffer = result.getHardwareBuffer();
+                            try {
+                                Bitmap wrapped = Bitmap.wrapHardwareBuffer(buffer, result.getColorSpace());
+                                if (wrapped != null) {
+                                    copy = wrapped.copy(Bitmap.Config.ARGB_8888, false);
+                                }
+                            } finally {
+                                if (buffer != null) buffer.close();
+                            }
+                        } catch (Throwable failure) {
+                            copy = null;
+                        }
+                        if (copy != null) callback.onSuccess(copy);
+                        else callback.onFailure(AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR);
+                    }
+
+                    @Override
+                    public void onFailure(int failureCode) {
+                        callback.onFailure(failureCode);
+                    }
+                });
+            } catch (Throwable failure) {
+                executor.execute(() -> callback.onFailure(
+                        AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR));
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) request.run();
+        else mainHandler.post(request);
     }
 
     /** Captures a bitmap; the caller is responsible for compression and storage. */

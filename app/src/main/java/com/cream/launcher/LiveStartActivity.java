@@ -8,10 +8,10 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Insets;
-import android.media.projection.MediaProjectionConfig;
-import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -27,17 +27,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * User-visible gateway for starting a real-time PRISM DIVE session. It asks
- * for microphone permission, then Android's MediaProjection consent dialog,
- * and hands the one-shot projection token to {@link LiveSessionService}.
- * It also hosts the small "enter OpenCode Go key" dialog when no key has been
- * configured yet, so real-time setup never depends on changing the normal LLM
- * provider selection.
+ * Invisible launch gateway for a real-time PRISM DIVE session. It asks only
+ * for optional microphone permission (if not granted), then starts
+ * {@link LiveSessionService} directly through the accessibility screenshot
+ * stream. No MediaProjection consent dialog, no single-app chooser and no
+ * system chime are shown. It also hosts the small "enter OpenCode Go key"
+ * dialog when no key has been configured yet, so real-time setup never
+ * depends on changing the normal LLM provider selection.
  */
 public final class LiveStartActivity extends Activity {
     private static final String TAG = "PrismLiveStart";
     private static final int REQ_PERMISSIONS = 4101;
-    private static final int REQ_PROJECTION = 4102;
     private static final String EXTRA_CONFIGURE_ONLY = "configure_only";
     private static volatile boolean showing;
 
@@ -59,8 +59,7 @@ public final class LiveStartActivity extends Activity {
 
     private TextView statusView;
     private boolean configureOnly;
-    private boolean movedPastKeyDialog;
-    private boolean launchedProjection;
+    private boolean launchedLive;
 
     static void start(Context context) {
         if (context == null) return;
@@ -101,11 +100,6 @@ public final class LiveStartActivity extends Activity {
             window.setNavigationBarContrastEnforced(false);
         } catch (Throwable ignored) {
         }
-        setContentView(R.layout.live_start_page);
-        statusView = findViewById(R.id.live_start_status);
-        if (Build.VERSION.SDK_INT >= 30) {
-            ViewCompatInsets.apply(findViewById(android.R.id.content));
-        }
 
         if (LiveAgentSession.isSessionActive() && !configureOnly) {
             Toast.makeText(this, "实时接管已经在运行", Toast.LENGTH_SHORT).show();
@@ -113,11 +107,21 @@ public final class LiveStartActivity extends Activity {
             return;
         }
         if (configureOnly || !LiveAgentConfig.hasKey(this)) {
+            showConfigPage();
             showKeyDialog(!configureOnly);
             return;
         }
-        movedPastKeyDialog = true;
+        // Normal start is completely invisible: only transparent window flags,
+        // no content view, so tapping the bubble goes straight into live mode.
         proceedToPermissions();
+    }
+
+    private void showConfigPage() {
+        setContentView(R.layout.live_start_page);
+        statusView = findViewById(R.id.live_start_status);
+        if (Build.VERSION.SDK_INT >= 30) {
+            ViewCompatInsets.apply(findViewById(android.R.id.content));
+        }
     }
 
     private static final class ViewCompatInsets {
@@ -165,9 +169,8 @@ public final class LiveStartActivity extends Activity {
                         finish();
                     } else {
                         if (statusView != null) {
-                            statusView.setText("Key 已保存。接下来请在系统弹窗中确认共享整个屏幕。\n画面只在内存中实时分析，不会保存。");
+                            statusView.setText("Key 已保存。正在直接开启实时接管…\n画面只在内存中实时分析，不会保存。");
                         }
-                        movedPastKeyDialog = true;
                         proceedToPermissions();
                     }
                 })
@@ -193,14 +196,10 @@ public final class LiveStartActivity extends Activity {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             missing.add(Manifest.permission.RECORD_AUDIO);
         }
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            missing.add(Manifest.permission.POST_NOTIFICATIONS);
-        }
         if (!missing.isEmpty()) {
             requestPermissions(missing.toArray(new String[0]), REQ_PERMISSIONS);
         } else {
-            requestProjection();
+            startLiveNow();
         }
     }
 
@@ -212,56 +211,28 @@ public final class LiveStartActivity extends Activity {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 Toast.makeText(this, "未授权麦克风，将以文字和触摸模式运行", Toast.LENGTH_SHORT).show();
             }
-            requestProjection();
+            startLiveNow();
         }
     }
 
-    private void requestProjection() {
-        if (launchedProjection) return;
-        launchedProjection = true;
-        if (statusView != null) {
-            statusView.setText("请在系统弹窗中确认共享整个屏幕。\n画面只在内存中实时分析，不会保存。");
-        }
-        try {
-            MediaProjectionManager manager =
-                    (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-            if (manager == null) {
-                Toast.makeText(this, "此设备不支持录屏", Toast.LENGTH_SHORT).show();
-                finish();
-                return;
+    private void startLiveNow() {
+        if (launchedLive) return;
+        launchedLive = true;
+        if (CreamAccessibilityService.get() == null) {
+            Toast.makeText(this, "请先开启棱跃无障碍服务，再点悬浮球", Toast.LENGTH_LONG).show();
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (Throwable ignored) {
             }
-            // Android 14+ defaults the system consent dialog to "Share one app" with
-            // a chooser. Passing a default-display config opts out of app screen
-            // sharing so the dialog is only the required full-screen confirmation.
-            android.content.Intent captureIntent;
-            if (Build.VERSION.SDK_INT >= 34) {
-                captureIntent = manager.createScreenCaptureIntent(
-                        MediaProjectionConfig.createConfigForDefaultDisplay());
-            } else {
-                captureIntent = manager.createScreenCaptureIntent();
-            }
-            startActivityForResult(captureIntent, REQ_PROJECTION);
-        } catch (Throwable error) {
-            Toast.makeText(this, "无法请求录屏权限", Toast.LENGTH_SHORT).show();
             finish();
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_PROJECTION) return;
-        if (resultCode == RESULT_OK && data != null) {
-            if (statusView != null) statusView.setText("正在启动实时接管…");
-            LiveSessionService.start(this, resultCode, data);
-            // Keep this Activity resumed briefly so the foreground service can
-            // promote itself with the while-in-use microphone type while the app
-            // is still visibly in front (Android 14+ requirement).
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this::finish, 520L);
             return;
         }
-        Toast.makeText(this, "已取消实时接管", Toast.LENGTH_SHORT).show();
-        finish();
+        LiveSessionService.startAccessibility(this);
+        // Keep this Activity resumed briefly so the foreground service can
+        // promote itself with the while-in-use microphone type while the app
+        // is still visibly in front (Android 14+ requirement).
+        new Handler(Looper.getMainLooper()).postDelayed(this::finish, 520L);
     }
 
     @Override

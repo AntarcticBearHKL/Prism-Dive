@@ -1,5 +1,6 @@
 package com.cream.launcher;
 
+import android.accessibilityservice.AccessibilityService;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
@@ -24,8 +25,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Continuous, in-memory-only screen stream for PRISM DIVE live sessions.
- * MediaProjection renders into a scaled VirtualDisplay backed by an
- * ImageReader; frames are change-throttled, resized to a latency-friendly
+ * The default path polls the accessibility service's takeScreenshot() API
+ * (no MediaProjection consent dialog or system cast UI); the legacy path
+ * renders MediaProjection into a scaled VirtualDisplay backed by an
+ * ImageReader. Frames are change-throttled, resized to a latency-friendly
  * JPEG, and never written to disk. A monotonic generation fence invalidates
  * stale coordinate plans whenever the display is rebuilt or another app
  * takes over.
@@ -36,6 +39,11 @@ final class LiveScreenSource {
     private static final int TARGET_SHORT_SIDE = 540;
     private static final long MIN_COMPRESS_INTERVAL_MS = 130L;
     private static final long HEARTBEAT_MS = 2200L;
+    // AccessibilityService.takeScreenshot allows one request every 333ms.
+    private static final long ACCESSIBILITY_INTERVAL_MS = 360L;
+    private static final long ACCESSIBILITY_RETRY_MS = 90L;
+    private static final int ACCESSIBILITY_SECURE_FAILURE_LIMIT = 3;
+    private static final int ACCESSIBILITY_FAILURE_LIMIT = 8;
 
     interface Listener {
         void onFirstFrame(Frame frame);
@@ -82,6 +90,12 @@ final class LiveScreenSource {
     private ImageReader imageReader;
     private int targetWidth;
     private int targetHeight;
+    private int targetDensityDpi;
+    private boolean accessibilityMode;
+    private CreamAccessibilityService accessibilityService;
+    private int accessibilityConsecutiveFailures;
+    private long lastAccessibilityRequestAt;
+    private final Runnable captureRunnable = this::requestAccessibilityFrame;
     private volatile Frame latest;
     private volatile int generation;
     private volatile int frameSeq;
@@ -96,6 +110,42 @@ final class LiveScreenSource {
     LiveScreenSource(Context context, Listener listener) {
         this.context = context.getApplicationContext();
         this.listener = listener;
+    }
+
+    /**
+     * Starts screen streaming through the already-enabled accessibility
+     * service's takeScreenshot API. Unlike MediaProjection this shows no system
+     * consent dialog, no single-app chooser, no cast indicator and no system
+     * confirmation chime. Frames are capped by the platform at roughly 3 fps.
+     */
+    void startAccessibility() {
+        if (started) return;
+        started = true;
+        accessibilityMode = true;
+        try {
+            CreamAccessibilityService service = CreamAccessibilityService.get();
+            if (service == null) {
+                fail("accessibility_unavailable");
+                return;
+            }
+            accessibilityService = service;
+            thread = new HandlerThread("prism-live-screen");
+            thread.start();
+            handler = new Handler(thread.getLooper());
+            handler.post(() -> {
+                if (stopped.get()) return;
+                updateTargetSize();
+                generation++;
+                requestAccessibilityFrame();
+            });
+        } catch (Throwable error) {
+            Log.w(TAG, "Unable to start accessibility screen capture", error);
+            fail("accessibility_error:" + shortMessage(error));
+        }
+    }
+
+    boolean isAccessibilityMode() {
+        return accessibilityMode;
     }
 
     void start(int resultCode, Intent data) {
@@ -135,6 +185,15 @@ final class LiveScreenSource {
         if (h == null || stopped.get()) return;
         h.post(() -> {
             if (stopped.get()) return;
+            if (accessibilityMode) {
+                updateTargetSize();
+                generation++;
+                try {
+                    listener.onFormatChanged();
+                } catch (Throwable ignored) {
+                }
+                return;
+            }
             releaseDisplayLocked();
             generation++;
             createDisplayLocked();
@@ -179,6 +238,9 @@ final class LiveScreenSource {
 
     private void stopInternal(String reason, boolean notify) {
         if (!stopped.compareAndSet(false, true)) return;
+        Handler h = handler;
+        if (h != null) h.removeCallbacks(captureRunnable);
+        accessibilityService = null;
         HandlerThread current = thread;
         Runnable release = () -> {
             releaseDisplayLocked();
@@ -220,37 +282,43 @@ final class LiveScreenSource {
         }
     }
 
+    private void updateTargetSize() {
+        WindowManager wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
+        DisplayMetrics dm = new DisplayMetrics();
+        if (wm != null && wm.getDefaultDisplay() != null) {
+            wm.getDefaultDisplay().getRealMetrics(dm);
+        } else {
+            dm = context.getResources().getDisplayMetrics();
+        }
+        int realW = Math.max(1, dm.widthPixels);
+        int realH = Math.max(1, dm.heightPixels);
+        float scale = Math.min(1f, TARGET_SHORT_SIDE / (float) Math.min(realW, realH));
+        int outW = Math.max(2, Math.round(realW * scale / 2f) * 2);
+        int outH = Math.max(2, Math.round(realH * scale / 2f) * 2);
+        // Keep the long side bounded as well, so tall phones stay under the frame budget.
+        int maxLong = 1280;
+        if (Math.max(outW, outH) > maxLong) {
+            float shrink = maxLong / (float) Math.max(outW, outH);
+            outW = Math.max(2, Math.round(outW * shrink / 2f) * 2);
+            outH = Math.max(2, Math.round(outH * shrink / 2f) * 2);
+        }
+        targetWidth = outW;
+        targetHeight = outH;
+        targetDensityDpi = Math.max(120, dm.densityDpi);
+    }
+
     private void createDisplayLocked() {
         if (stopped.get() || projection == null) return;
         try {
-            WindowManager wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
-            DisplayMetrics dm = new DisplayMetrics();
-            if (wm != null && wm.getDefaultDisplay() != null) {
-                wm.getDefaultDisplay().getRealMetrics(dm);
-            } else {
-                dm = context.getResources().getDisplayMetrics();
-            }
-            int realW = Math.max(1, dm.widthPixels);
-            int realH = Math.max(1, dm.heightPixels);
-            float scale = Math.min(1f, TARGET_SHORT_SIDE / (float) Math.min(realW, realH));
-            int outW = Math.max(2, Math.round(realW * scale / 2f) * 2);
-            int outH = Math.max(2, Math.round(realH * scale / 2f) * 2);
-            // Keep the long side bounded as well, so tall phones stay under the frame budget.
-            int maxLong = 1280;
-            if (Math.max(outW, outH) > maxLong) {
-                float shrink = maxLong / (float) Math.max(outW, outH);
-                outW = Math.max(2, Math.round(outW * shrink / 2f) * 2);
-                outH = Math.max(2, Math.round(outH * shrink / 2f) * 2);
-            }
-            targetWidth = outW;
-            targetHeight = outH;
+            updateTargetSize();
+            int outW = targetWidth;
+            int outH = targetHeight;
             ImageReader reader = ImageReader.newInstance(outW, outH, PixelFormat.RGBA_8888, 2);
             imageReader = reader;
             final int displayGeneration = generation;
             reader.setOnImageAvailableListener(imgReader -> onImageAvailable(imgReader, displayGeneration), handler);
-            int density = Math.max(120, dm.densityDpi);
             virtualDisplay = projection.createVirtualDisplay("PrismDiveLive",
-                    outW, outH, density,
+                    outW, outH, targetDensityDpi,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                     reader.getSurface(), null, handler);
             if (virtualDisplay == null) {
@@ -260,6 +328,117 @@ final class LiveScreenSource {
             Log.w(TAG, "Unable to create virtual display", error);
             fail("display_error:" + shortMessage(error));
         }
+    }
+
+    private void requestAccessibilityFrame() {
+        if (stopped.get() || !accessibilityMode) return;
+        Handler h = handler;
+        if (h == null) return;
+        CreamAccessibilityService service = accessibilityService;
+        if (service == null) {
+            fail("accessibility_unavailable");
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (lastAccessibilityRequestAt > 0L) {
+            long wait = lastAccessibilityRequestAt + ACCESSIBILITY_INTERVAL_MS - now;
+            if (wait > 0L) {
+                h.removeCallbacks(captureRunnable);
+                h.postDelayed(captureRunnable, wait);
+                return;
+            }
+        }
+        lastAccessibilityRequestAt = now;
+        final long requestedAt = System.currentTimeMillis();
+        final int requestGen = generation;
+        service.requestScreenshot(command -> h.post(command),
+                new CreamAccessibilityService.ScreenshotRequestCallback() {
+                    @Override
+                    public void onSuccess(Bitmap bitmap) {
+                        handleAccessibilityBitmap(bitmap, requestedAt, requestGen);
+                    }
+
+                    @Override
+                    public void onFailure(int failureCode) {
+                        handleAccessibilityFailure(failureCode);
+                    }
+                });
+    }
+
+    private void handleAccessibilityBitmap(Bitmap source, long capturedAt, int requestGen) {
+        if (source == null) {
+            handleAccessibilityFailure(AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR);
+            return;
+        }
+        if (stopped.get() || requestGen != generation) {
+            try {
+                source.recycle();
+            } catch (Throwable ignored) {
+            }
+            scheduleNextAccessibilityFrame();
+            return;
+        }
+        Bitmap frame = source;
+        try {
+            if (targetWidth <= 1 || targetHeight <= 1) updateTargetSize();
+            int width = frame.getWidth();
+            int height = frame.getHeight();
+            if (width != targetWidth || height != targetHeight) {
+                Bitmap scaled = Bitmap.createScaledBitmap(frame, targetWidth, targetHeight, true);
+                if (scaled != frame) {
+                    frame.recycle();
+                    frame = scaled;
+                }
+                width = frame.getWidth();
+                height = frame.getHeight();
+            }
+            accessibilityConsecutiveFailures = 0;
+            deliverFrame(frame, width, height, System.currentTimeMillis(), capturedAt, requestGen);
+            frame = null;
+        } catch (Throwable error) {
+            if (!stopped.get()) Log.w(TAG, "Accessibility frame processing failed", error);
+        } finally {
+            if (frame != null) {
+                try {
+                    frame.recycle();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        scheduleNextAccessibilityFrame();
+    }
+
+    private void handleAccessibilityFailure(int failureCode) {
+        if (stopped.get()) return;
+        Handler h = handler;
+        if (h == null) return;
+        long now = SystemClock.uptimeMillis();
+        h.removeCallbacks(captureRunnable);
+        if (failureCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+            h.postDelayed(captureRunnable, 70L);
+            return;
+        }
+        accessibilityConsecutiveFailures++;
+        Log.w(TAG, "Accessibility screenshot failed: code=" + failureCode
+                + " count=" + accessibilityConsecutiveFailures);
+        int limit = failureCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW
+                ? ACCESSIBILITY_SECURE_FAILURE_LIMIT : ACCESSIBILITY_FAILURE_LIMIT;
+        if (failureCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS
+                || accessibilityConsecutiveFailures >= limit) {
+            fail("accessibility_screenshot_" + failureCode);
+            return;
+        }
+        long delay = Math.max(ACCESSIBILITY_RETRY_MS,
+                lastAccessibilityRequestAt + ACCESSIBILITY_INTERVAL_MS - now);
+        h.postDelayed(captureRunnable, delay);
+    }
+
+    private void scheduleNextAccessibilityFrame() {
+        Handler h = handler;
+        if (h == null || stopped.get()) return;
+        long wait = lastAccessibilityRequestAt + ACCESSIBILITY_INTERVAL_MS - SystemClock.uptimeMillis();
+        h.removeCallbacks(captureRunnable);
+        h.postDelayed(captureRunnable, Math.max(24L, wait));
     }
 
     private void releaseDisplayLocked() {
@@ -310,8 +489,29 @@ final class LiveScreenSource {
             padded.copyPixelsFromBuffer(buffer);
             image.close();
             image = null;
+            deliverFrame(padded, width, height, now, now, frameGenAtStart);
+        } catch (Throwable error) {
+            if (!stopped.get()) Log.w(TAG, "Frame capture failed", error);
+        } finally {
+            if (image != null) {
+                try {
+                    image.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
 
-            byte[] sample = sample(padded, width, height);
+    /**
+     * Change-throttles, JPEG-encodes and publishes one frame. Ownership of
+     * {@code source} passes to this method and it is always recycled.
+     */
+    private void deliverFrame(Bitmap source, int width, int height, long now,
+                              long capturedAt, int frameGen) {
+        Bitmap frameBitmap = null;
+        try {
+            if (source == null || stopped.get()) return;
+            byte[] sample = sample(source, width, height);
             float diff = sampleDifference(previousSample, sample);
             boolean first = latest == null;
             boolean changed = first || diff > 4.2f;
@@ -319,12 +519,10 @@ final class LiveScreenSource {
             if (!first && !changed && !heartbeat) return;
             if (!first && now - lastCompressAt < MIN_COMPRESS_INTERVAL_MS && !heartbeat) return;
 
-            Bitmap frameBitmap;
-            if (paddedWidth != width) {
-                frameBitmap = Bitmap.createBitmap(padded, 0, 0, width, height);
-                padded.recycle();
+            if (source.getWidth() != width) {
+                frameBitmap = Bitmap.createBitmap(source, 0, 0, width, height);
             } else {
-                frameBitmap = padded;
+                frameBitmap = source;
             }
             previousSample = sample;
             lastCompressAt = now;
@@ -337,10 +535,7 @@ final class LiveScreenSource {
             darkFrame = meanLuma < 7f;
 
             byte[] jpeg = encodeJpeg(frameBitmap, width, height, 72);
-            if (jpeg == null) {
-                frameBitmap.recycle();
-                return;
-            }
+            if (jpeg == null) return;
             if (jpeg.length > MAX_JPEG_BYTES) {
                 jpeg = encodeJpeg(frameBitmap, width, height, 54);
             }
@@ -351,9 +546,8 @@ final class LiveScreenSource {
                 jpeg = encodeJpeg(smaller, sw, sh, 58);
                 smaller.recycle();
             }
-            frameBitmap.recycle();
             if (jpeg == null || jpeg.length == 0) return;
-            Frame frame = new Frame(jpeg, width, height, now, ++frameSeq, frameGenAtStart, darkFrame);
+            Frame frame = new Frame(jpeg, width, height, capturedAt, ++frameSeq, frameGen, darkFrame);
             latest = frame;
             boolean deliverFirst = !firstFrameDelivered;
             firstFrameDelivered = true;
@@ -363,16 +557,18 @@ final class LiveScreenSource {
             } catch (Throwable error) {
                 Log.w(TAG, "Frame listener failed", error);
             }
-            if (displayGeneration != generation) {
-                // A display rebuild happened while this frame was in flight; it is still valid
-                // for display, and the generation fence came from the rebuild itself.
-            }
         } catch (Throwable error) {
-            if (!stopped.get()) Log.w(TAG, "Frame capture failed", error);
+            if (!stopped.get()) Log.w(TAG, "Frame processing failed", error);
         } finally {
-            if (image != null) {
+            if (frameBitmap != null && frameBitmap != source) {
                 try {
-                    image.close();
+                    frameBitmap.recycle();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (source != null) {
+                try {
+                    source.recycle();
                 } catch (Throwable ignored) {
                 }
             }

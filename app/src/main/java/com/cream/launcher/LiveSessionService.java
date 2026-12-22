@@ -18,15 +18,16 @@ import android.util.Log;
 import androidx.annotation.Nullable;
 
 /**
- * Foreground owner of the MediaProjection token and microphone-typed live
- * session. MediaProjection consent is one-shot and must be started from a
- * visible activity ({@link LiveStartActivity}), so the service is started
- * immediately from that activity's result and promotes itself with the
- * mediaProjection (+ microphone when granted) foreground types.
+ * Foreground owner of the live session and its screen source. The default
+ * source is the accessibility service's takeScreenshot stream (no system
+ * consent dialog, no cast indicator); the legacy MediaProjection start path
+ * remains available. Started from {@link LiveStartActivity} so the
+ * microphone-typed foreground promotion happens while the app is in front.
  */
 public final class LiveSessionService extends Service {
     private static final String TAG = "PrismLiveService";
     static final String ACTION_START = "com.cream.launcher.LIVE_START";
+    static final String ACTION_START_ACCESSIBILITY = "com.cream.launcher.LIVE_START_ACCESSIBILITY";
     static final String ACTION_STOP = "com.cream.launcher.LIVE_STOP";
     static final String ACTION_OPEN = "com.cream.launcher.LIVE_OPEN_HUD";
     static final String EXTRA_RESULT_CODE = "projection_result_code";
@@ -51,6 +52,25 @@ public final class LiveSessionService extends Service {
             else context.startService(intent);
         } catch (Throwable error) {
             Log.w(TAG, "Unable to start live service", error);
+            try {
+                android.widget.Toast.makeText(context.getApplicationContext(),
+                        "无法启动实时服务，请重试", android.widget.Toast.LENGTH_LONG).show();
+            } catch (Throwable ignored) {
+            }
+            LiveSessionService.showStartFailure(context, "无法启动实时服务");
+        }
+    }
+
+    /** Starts live capture through the accessibility service, with no system consent dialog. */
+    static void startAccessibility(Context context) {
+        if (context == null) return;
+        try {
+            Intent intent = new Intent(context, LiveSessionService.class)
+                    .setAction(ACTION_START_ACCESSIBILITY);
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent);
+            else context.startService(intent);
+        } catch (Throwable error) {
+            Log.w(TAG, "Unable to start accessibility live service", error);
             try {
                 android.widget.Toast.makeText(context.getApplicationContext(),
                         "无法启动实时服务，请重试", android.widget.Toast.LENGTH_LONG).show();
@@ -111,7 +131,8 @@ public final class LiveSessionService extends Service {
             }
             return START_NOT_STICKY;
         }
-        if (!ACTION_START.equals(action)) {
+        boolean accessibilityMode = ACTION_START_ACCESSIBILITY.equals(action);
+        if (!accessibilityMode && !ACTION_START.equals(action)) {
             if (session == null || !session.isRunning()) {
                 cleanup();
                 stopSelf();
@@ -119,16 +140,16 @@ public final class LiveSessionService extends Service {
             }
             return START_NOT_STICKY;
         }
-        int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
-        Intent resultData = getIntentData(intent);
-        if (resultData == null) {
+        int resultCode = accessibilityMode ? 0 : intent.getIntExtra(EXTRA_RESULT_CODE, 0);
+        Intent resultData = accessibilityMode ? null : getIntentData(intent);
+        if (!accessibilityMode && resultData == null) {
             LiveAgentSession s = LiveAgentSession.current();
             if (s != null) s.failFromService("录屏授权数据丢失，请重试");
             toast("录屏授权数据丢失，请重试");
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (!promoteForeground("正在启动实时接管…")) {
+        if (!promoteForeground("正在启动实时接管…", !accessibilityMode)) {
             LiveAgentSession s = LiveAgentSession.current();
             if (s != null) s.failFromService("无法启动前台实时服务");
             toast("无法启动实时接管服务，请重试");
@@ -174,11 +195,15 @@ public final class LiveSessionService extends Service {
         session.attachScreenSource(screenSource);
         session.begin();
         try {
-            screenSource.start(resultCode, resultData);
+            if (accessibilityMode) {
+                screenSource.startAccessibility();
+            } else {
+                screenSource.start(resultCode, resultData);
+            }
         } catch (Throwable error) {
-            Log.w(TAG, "Screen projection start failed", error);
-            toast("无法开始录屏：" + shortMessage(error));
-            session.failFromService("无法开始录屏：" + shortMessage(error));
+            Log.w(TAG, "Screen capture start failed", error);
+            toast("无法开始看屏：" + shortMessage(error));
+            session.failFromService("无法开始看屏：" + shortMessage(error));
             stopSelf();
         }
         return START_NOT_STICKY;
@@ -194,22 +219,27 @@ public final class LiveSessionService extends Service {
         }
     }
 
-    private boolean promoteForeground(String label) {
+    private boolean promoteForeground(String label, boolean projectionMode) {
         try {
             Notification notification = buildNotification(label);
-            int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
             boolean mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                     == PackageManager.PERMISSION_GRANTED;
-            if (mic) types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+            int baseType;
+            if (projectionMode) {
+                baseType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
+            } else if (Build.VERSION.SDK_INT >= 34) {
+                baseType = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+            } else {
+                baseType = 0;
+            }
+            int types = mic ? (baseType | ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) : baseType;
             try {
-                startForeground(NOTIFICATION_ID, notification, types);
+                if (types == 0) startForeground(NOTIFICATION_ID, notification);
+                else startForeground(NOTIFICATION_ID, notification, types);
             } catch (SecurityException micError) {
-                if (mic) {
-                    startForeground(NOTIFICATION_ID, notification,
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
-                } else {
-                    throw micError;
-                }
+                if (!mic) throw micError;
+                if (baseType == 0) startForeground(NOTIFICATION_ID, notification);
+                else startForeground(NOTIFICATION_ID, notification, baseType);
             }
             foregroundStarted = true;
             return true;

@@ -381,7 +381,7 @@ final class LiveHudOverlay {
                 LiveThoughtOverlay.setVisible(false);
                 return;
             }
-            // The capture consent activity just closed; prefer the remembered app if the
+            // The invisible launch activity just closed; prefer the remembered app if the
             // active window is still settling on our own package.
             String active = activeRootPackage();
             if (!active.isEmpty() && !active.equals(service.getPackageName())

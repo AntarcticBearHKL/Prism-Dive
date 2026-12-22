@@ -232,7 +232,7 @@ final class LiveAgentSession {
         return active;
     }
 
-    /** Called by the foreground service once the projection token has been handed over. */
+    /** Called by the foreground service once the screen source is attached. */
     void begin() {
         if (active) return;
         active = true;
@@ -1101,7 +1101,8 @@ final class LiveAgentSession {
         boolean cleanPending = cleanAfter > 0L && (frame == null || frame.capturedAt < cleanAfter - 15L);
         boolean framePending = screen != null
                 && (frame == null || (frame.generation != screenGen && !frameFreshAfterChange) || cleanPending);
-        if (framePending && frameRetry < 8) {
+        int maxFrameRetries = screen != null && screen.isAccessibilityMode() ? 22 : 8;
+        if (framePending && frameRetry < maxFrameRetries) {
             main.postDelayed(() -> {
                 if (active && gen == turnGen && turnActive) sendTurnContext(gen, frameRetry + 1);
             }, 140L);

@@ -42,7 +42,7 @@
             android:fontFamily="@font/alibaba_puhuiti"
             android:gravity="center"
             android:lineSpacingExtra="2dp"
-            android:text="接下来请在系统弹窗中确认共享整个屏幕。\n画面只在内存中实时分析，不会保存。"
+            android:text="点悬浮球即可直接开始，无需系统确认。\n画面只在内存中实时分析，不会保存。"
             android:textColor="@color/ink_soft"
             android:textSize="12sp" />
     </LinearLayout>
