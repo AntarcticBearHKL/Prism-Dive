@@ -40,8 +40,10 @@ final class LiveScreenSource {
     private static final long MIN_COMPRESS_INTERVAL_MS = 130L;
     private static final long HEARTBEAT_MS = 2200L;
     // AccessibilityService.takeScreenshot allows one request every 333ms.
-    private static final long ACCESSIBILITY_INTERVAL_MS = 360L;
-    private static final long ACCESSIBILITY_RETRY_MS = 90L;
+    private static final long ACCESSIBILITY_MIN_INTERVAL_MS = 334L;
+    private static final long ACCESSIBILITY_ACTIVE_INTERVAL_MS = 336L;
+    private static final long ACCESSIBILITY_IDLE_INTERVAL_MS = 1200L;
+    private static final long ACCESSIBILITY_RETRY_MS = 70L;
     private static final int ACCESSIBILITY_SECURE_FAILURE_LIMIT = 3;
     private static final int ACCESSIBILITY_FAILURE_LIMIT = 8;
 
@@ -95,6 +97,11 @@ final class LiveScreenSource {
     private CreamAccessibilityService accessibilityService;
     private int accessibilityConsecutiveFailures;
     private long lastAccessibilityRequestAt;
+    private boolean highFrequency;
+    private boolean capturePaused;
+    private boolean urgentCapture;
+    private boolean forceNextFrame;
+    private boolean accessibilityRequestInFlight;
     private final Runnable captureRunnable = this::requestAccessibilityFrame;
     private volatile Frame latest;
     private volatile int generation;
@@ -148,6 +155,66 @@ final class LiveScreenSource {
         return accessibilityMode;
     }
 
+    /** Active turns capture near the platform limit (~3fps); idle drops to ~0.8fps. */
+    void setHighFrequency(boolean high) {
+        if (!accessibilityMode || stopped.get()) return;
+        Handler h = handler;
+        if (h == null) return;
+        h.post(() -> {
+            if (stopped.get() || highFrequency == high) return;
+            highFrequency = high;
+            if (high && !capturePaused) scheduleNextAccessibilityFrame();
+        });
+    }
+
+    /** Pauses polling while the HUD panel is open, own UI is showing or the screen is paused. */
+    void setCapturePaused(boolean paused) {
+        if (!accessibilityMode || stopped.get()) return;
+        Handler h = handler;
+        if (h == null) return;
+        h.post(() -> {
+            if (stopped.get() || capturePaused == paused) return;
+            capturePaused = paused;
+            Handler current = handler;
+            if (current == null) return;
+            if (paused) {
+                current.removeCallbacks(captureRunnable);
+            } else {
+                requestCaptureNowOnHandler(true);
+            }
+        });
+    }
+
+    /**
+     * Requests a capture as soon as the platform cooldown allows instead of
+     * waiting for the next idle tick. {@code force} also bypasses visual change
+     * throttling so the caller gets a frame with a fresh generation/capture time.
+     */
+    void requestCaptureNow(boolean force) {
+        if (!accessibilityMode || stopped.get()) return;
+        Handler h = handler;
+        if (h == null) return;
+        h.post(() -> requestCaptureNowOnHandler(force));
+    }
+
+    private void requestCaptureNowOnHandler(boolean force) {
+        if (stopped.get() || !accessibilityMode || capturePaused) return;
+        Handler h = handler;
+        if (h == null) return;
+        if (force) forceNextFrame = true;
+        if (accessibilityRequestInFlight) return;
+        urgentCapture = true;
+        h.removeCallbacks(captureRunnable);
+        long now = SystemClock.uptimeMillis();
+        long wait = lastAccessibilityRequestAt > 0L
+                ? lastAccessibilityRequestAt + ACCESSIBILITY_MIN_INTERVAL_MS - now : 0L;
+        h.postDelayed(captureRunnable, Math.max(0L, wait));
+    }
+
+    private long currentAccessibilityInterval() {
+        return highFrequency ? ACCESSIBILITY_ACTIVE_INTERVAL_MS : ACCESSIBILITY_IDLE_INTERVAL_MS;
+    }
+
     void start(int resultCode, Intent data) {
         if (started) return;
         started = true;
@@ -192,6 +259,7 @@ final class LiveScreenSource {
                     listener.onFormatChanged();
                 } catch (Throwable ignored) {
                 }
+                requestCaptureNow(true);
                 return;
             }
             releaseDisplayLocked();
@@ -241,6 +309,10 @@ final class LiveScreenSource {
         Handler h = handler;
         if (h != null) h.removeCallbacks(captureRunnable);
         accessibilityService = null;
+        capturePaused = true;
+        urgentCapture = false;
+        forceNextFrame = false;
+        accessibilityRequestInFlight = false;
         HandlerThread current = thread;
         Runnable release = () -> {
             releaseDisplayLocked();
@@ -331,7 +403,7 @@ final class LiveScreenSource {
     }
 
     private void requestAccessibilityFrame() {
-        if (stopped.get() || !accessibilityMode) return;
+        if (stopped.get() || !accessibilityMode || capturePaused) return;
         Handler h = handler;
         if (h == null) return;
         CreamAccessibilityService service = accessibilityService;
@@ -340,8 +412,9 @@ final class LiveScreenSource {
             return;
         }
         long now = SystemClock.uptimeMillis();
+        long gap = urgentCapture ? ACCESSIBILITY_MIN_INTERVAL_MS : currentAccessibilityInterval();
         if (lastAccessibilityRequestAt > 0L) {
-            long wait = lastAccessibilityRequestAt + ACCESSIBILITY_INTERVAL_MS - now;
+            long wait = lastAccessibilityRequestAt + gap - now;
             if (wait > 0L) {
                 h.removeCallbacks(captureRunnable);
                 h.postDelayed(captureRunnable, wait);
@@ -349,6 +422,8 @@ final class LiveScreenSource {
             }
         }
         lastAccessibilityRequestAt = now;
+        urgentCapture = false;
+        accessibilityRequestInFlight = true;
         final long requestedAt = System.currentTimeMillis();
         final int requestGen = generation;
         service.requestScreenshot(command -> h.post(command),
@@ -366,14 +441,20 @@ final class LiveScreenSource {
     }
 
     private void handleAccessibilityBitmap(Bitmap source, long capturedAt, int requestGen) {
+        accessibilityRequestInFlight = false;
         if (source == null) {
             handleAccessibilityFailure(AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR);
             return;
         }
-        if (stopped.get() || requestGen != generation) {
+        if (stopped.get() || capturePaused || requestGen != generation) {
             try {
                 source.recycle();
             } catch (Throwable ignored) {
+            }
+            if (!stopped.get() && !capturePaused && requestGen != generation) {
+                // A fence invalidation raced the in-flight capture; fetch a frame
+                // for the new generation at the earliest allowed moment.
+                urgentCapture = true;
             }
             scheduleNextAccessibilityFrame();
             return;
@@ -393,7 +474,9 @@ final class LiveScreenSource {
                 height = frame.getHeight();
             }
             accessibilityConsecutiveFailures = 0;
-            deliverFrame(frame, width, height, System.currentTimeMillis(), capturedAt, requestGen);
+            boolean force = forceNextFrame;
+            forceNextFrame = false;
+            deliverFrame(frame, width, height, System.currentTimeMillis(), capturedAt, requestGen, force);
             frame = null;
         } catch (Throwable error) {
             if (!stopped.get()) Log.w(TAG, "Accessibility frame processing failed", error);
@@ -409,13 +492,16 @@ final class LiveScreenSource {
     }
 
     private void handleAccessibilityFailure(int failureCode) {
+        accessibilityRequestInFlight = false;
         if (stopped.get()) return;
         Handler h = handler;
         if (h == null) return;
         long now = SystemClock.uptimeMillis();
         h.removeCallbacks(captureRunnable);
+        if (capturePaused) return;
         if (failureCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
-            h.postDelayed(captureRunnable, 70L);
+            // External screenshot request raced us; retry just after the cooldown.
+            h.postDelayed(captureRunnable, 80L);
             return;
         }
         accessibilityConsecutiveFailures++;
@@ -429,14 +515,15 @@ final class LiveScreenSource {
             return;
         }
         long delay = Math.max(ACCESSIBILITY_RETRY_MS,
-                lastAccessibilityRequestAt + ACCESSIBILITY_INTERVAL_MS - now);
+                lastAccessibilityRequestAt + Math.min(currentAccessibilityInterval(), 420L) - now);
         h.postDelayed(captureRunnable, delay);
     }
 
     private void scheduleNextAccessibilityFrame() {
         Handler h = handler;
-        if (h == null || stopped.get()) return;
-        long wait = lastAccessibilityRequestAt + ACCESSIBILITY_INTERVAL_MS - SystemClock.uptimeMillis();
+        if (h == null || stopped.get() || !accessibilityMode || capturePaused) return;
+        long gap = urgentCapture ? ACCESSIBILITY_MIN_INTERVAL_MS : currentAccessibilityInterval();
+        long wait = lastAccessibilityRequestAt + gap - SystemClock.uptimeMillis();
         h.removeCallbacks(captureRunnable);
         h.postDelayed(captureRunnable, Math.max(24L, wait));
     }
@@ -489,7 +576,7 @@ final class LiveScreenSource {
             padded.copyPixelsFromBuffer(buffer);
             image.close();
             image = null;
-            deliverFrame(padded, width, height, now, now, frameGenAtStart);
+            deliverFrame(padded, width, height, now, now, frameGenAtStart, false);
         } catch (Throwable error) {
             if (!stopped.get()) Log.w(TAG, "Frame capture failed", error);
         } finally {
@@ -507,17 +594,19 @@ final class LiveScreenSource {
      * {@code source} passes to this method and it is always recycled.
      */
     private void deliverFrame(Bitmap source, int width, int height, long now,
-                              long capturedAt, int frameGen) {
+                              long capturedAt, int frameGen, boolean force) {
         Bitmap frameBitmap = null;
         try {
             if (source == null || stopped.get()) return;
             byte[] sample = sample(source, width, height);
             float diff = sampleDifference(previousSample, sample);
             boolean first = latest == null;
-            boolean changed = first || diff > 4.2f;
+            boolean generationChanged = latest == null || latest.generation != frameGen;
+            boolean urgent = force || generationChanged;
+            boolean changed = first || urgent || diff > 4.2f;
             boolean heartbeat = lastCompressAt > 0 && now - lastCompressAt >= HEARTBEAT_MS;
             if (!first && !changed && !heartbeat) return;
-            if (!first && now - lastCompressAt < MIN_COMPRESS_INTERVAL_MS && !heartbeat) return;
+            if (!first && !urgent && now - lastCompressAt < MIN_COMPRESS_INTERVAL_MS && !heartbeat) return;
 
             if (source.getWidth() != width) {
                 frameBitmap = Bitmap.createBitmap(source, 0, 0, width, height);

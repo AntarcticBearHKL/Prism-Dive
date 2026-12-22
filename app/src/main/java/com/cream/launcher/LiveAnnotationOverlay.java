@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.os.Build;
@@ -17,6 +18,8 @@ import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -25,12 +28,17 @@ import java.util.List;
 /**
  * Full-screen, touch-through annotation layer drawn above other apps for the
  * live agent. Coordinates use the same 0–1000 space as the accessibility tree
- * and the action DSL, so a circle from the model lines up with the screenshot
- * at any resolution or orientation.
+ * and the action DSL. At creation each mark resolves the control it refers to
+ * through the accessibility tree and pins itself to that node, so circles,
+ * highlights, labels, arrows and tap marks follow the control while the user
+ * scrolls or drags; a mark disappears when its target node leaves the screen
+ * or the hierarchy.
  */
 final class LiveAnnotationOverlay {
     private static final String TAG = "PrismLiveAnnotate";
     private static final Handler main = new Handler(Looper.getMainLooper());
+    private static final long TRACK_EVENT_DELAY_MS = 32L;
+    private static final long TRACK_INTERVAL_MS = 90L;
 
     private static CreamAccessibilityService service;
     private static WindowManager wm;
@@ -44,17 +52,162 @@ final class LiveAnnotationOverlay {
             0xFFD95F3D, 0xFF2F8F7B, 0xFFC07A14, 0xFF6F62B8, 0xFFB8546C
     };
 
+    private static final Runnable trackerRunnable = LiveAnnotationOverlay::trackNow;
+
+    private static void scheduleTracking(long delayMs) {
+        main.removeCallbacks(trackerRunnable);
+        main.postDelayed(trackerRunnable, Math.max(0L, delayMs));
+    }
+
+    private static void trackNow() {
+        if (service == null || view == null || !added || view.marks.isEmpty()) return;
+        boolean changed = view.trackMarks(SystemClock.uptimeMillis());
+        if (changed) view.invalidate();
+        if (!view.marks.isEmpty() && added) {
+            main.removeCallbacks(trackerRunnable);
+            main.postDelayed(trackerRunnable, TRACK_INTERVAL_MS);
+        }
+    }
+
+    /** Accessibility events feeding live node tracking while annotations are visible. */
+    static void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event == null || !added || view == null || view.marks.isEmpty()) return;
+        int type = event.getEventType();
+        if (type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                && type != AccessibilityEvent.TYPE_VIEW_SCROLLED
+                && type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            return;
+        }
+        if (service != null) {
+            CharSequence pkg = event.getPackageName();
+            if (pkg != null && pkg.toString().equals(service.getPackageName())) return;
+        }
+        scheduleTracking(TRACK_EVENT_DELAY_MS);
+    }
+
+    private static final class TrackedNode {
+        AccessibilityNodeInfo info;
+        final String viewId;
+        final String role;
+        final String label;
+        final String packageName;
+        final Rect bounds = new Rect();
+        boolean alive = true;
+
+        TrackedNode(AccessibilityNodeInfo node) {
+            info = node;
+            try {
+                getBoundsInScreen(node, bounds);
+                viewId = CreamAccessibilityService.shortId(node.getViewIdResourceName());
+                role = CreamAccessibilityService.role(node.getClassName());
+                label = CreamAccessibilityService.label(node);
+                CharSequence pkg = node.getPackageName();
+                packageName = pkg == null ? "" : pkg.toString();
+            } catch (Throwable error) {
+                throw new RuntimeException(error);
+            }
+        }
+
+        private static void getBoundsInScreen(AccessibilityNodeInfo node, Rect out) {
+            try {
+                node.getBoundsInScreen(out);
+            } catch (Throwable ignored) {
+                out.setEmpty();
+            }
+        }
+
+        int width() {
+            return Math.max(1, bounds.width());
+        }
+
+        int height() {
+            return Math.max(1, bounds.height());
+        }
+
+        boolean refresh(CreamAccessibilityService svc, int screenW, int screenH) {
+            if (!alive) return false;
+            boolean directRefreshed = false;
+            if (info != null) {
+                try {
+                    directRefreshed = info.refresh();
+                } catch (Throwable ignored) {
+                    directRefreshed = false;
+                }
+            }
+            if (directRefreshed) {
+                try {
+                    if (!info.isVisibleToUser()) {
+                        alive = false;
+                        return false;
+                    }
+                    Rect fresh = new Rect();
+                    info.getBoundsInScreen(fresh);
+                    if (fresh.width() <= 0 || fresh.height() <= 0
+                            || fresh.right <= 0 || fresh.bottom <= 0
+                            || fresh.left >= screenW || fresh.top >= screenH) {
+                        alive = false;
+                        return false;
+                    }
+                    bounds.set(fresh);
+                    return true;
+                } catch (Throwable ignored) {
+                    alive = false;
+                    return false;
+                }
+            }
+            // The cached node handle is gone. Try a strict identity lookup once;
+            // ambiguous or missing identities intentionally let the mark vanish.
+            if (svc != null) {
+                AccessibilityNodeInfo found = null;
+                try {
+                    found = svc.findNodeByIdentity(viewId, role, label, packageName, bounds);
+                } catch (Throwable ignored) {
+                }
+                if (found != null) {
+                    try {
+                        Rect fresh = new Rect();
+                        found.getBoundsInScreen(fresh);
+                        if (fresh.width() > 0 && fresh.height() > 0 && found.isVisibleToUser()
+                                && fresh.right > 0 && fresh.bottom > 0
+                                && fresh.left < screenW && fresh.top < screenH) {
+                            info = found;
+                            bounds.set(fresh);
+                            return true;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            alive = false;
+            return false;
+        }
+    }
+
     private static final class Mark {
         String kind;
-        int x;
-        int y;
-        int x2;
-        int y2;
-        int r;
-        String label;
-        int color;
-        long createdAt;
-        long ttl;
+        final int x;
+        final int y;
+        final int x2;
+        final int y2;
+        final int r;
+        final String label;
+        final int color;
+        final long createdAt;
+        final long ttl;
+
+        // Resolved accessibility-tree targets. node1 is the primary control
+        // (circle/label/tapmark center, highlight region, arrow/line start);
+        // node2 is the arrow/line destination control.
+        TrackedNode node1;
+        TrackedNode node2;
+        float n1x;
+        float n1y;
+        float n1x2;
+        float n1y2;
+        float n2x;
+        float n2y;
+        float origW1 = 1f;
+        float origH1 = 1f;
 
         Mark(LiveDsl.Action action, int color) {
             this.kind = action.kind;
@@ -69,6 +222,99 @@ final class LiveAnnotationOverlay {
             if (LiveDsl.TAPMARK.equals(kind)) ttl = 1150L;
             else if (LiveDsl.LABEL.equals(kind)) ttl = 5400L;
             else ttl = 4700L;
+        }
+
+        boolean hasTargets() {
+            return node1 != null || node2 != null;
+        }
+
+        boolean allAlive() {
+            return (node1 == null || node1.alive) && (node2 == null || node2.alive);
+        }
+
+        boolean refreshTargets(CreamAccessibilityService svc, int screenW, int screenH) {
+            if (node1 != null && !node1.refresh(svc, screenW, screenH)) return false;
+            if (node2 != null && !node2.refresh(svc, screenW, screenH)) return false;
+            return true;
+        }
+
+        float nodeScale() {
+            if (node1 == null) return 1f;
+            try {
+                float area = (float) node1.width() * node1.height();
+                float orig = Math.max(1f, origW1 * origH1);
+                float scale = (float) Math.sqrt(area / orig);
+                return Math.max(0.6f, Math.min(1.9f, scale));
+            } catch (Throwable ignored) {
+                return 1f;
+            }
+        }
+
+        private static float relX(int norm, int screenW, Rect bounds) {
+            return (norm / 1000f * screenW - bounds.left) / Math.max(1, bounds.width());
+        }
+
+        private static float relY(int norm, int screenH, Rect bounds) {
+            return (norm / 1000f * screenH - bounds.top) / Math.max(1, bounds.height());
+        }
+
+        void resolveTargets(CreamAccessibilityService svc, int screenW, int screenH) {
+            if (svc == null || screenW <= 0 || screenH <= 0) return;
+            try {
+                switch (kind) {
+                    case LiveDsl.CIRCLE:
+                    case LiveDsl.LABEL:
+                    case LiveDsl.TAPMARK: {
+                        AccessibilityNodeInfo found = svc.findNodeForPoint(x, y, label);
+                        if (found != null) {
+                            node1 = new TrackedNode(found);
+                            n1x = relX(x, screenW, node1.bounds);
+                            n1y = relY(y, screenH, node1.bounds);
+                            origW1 = node1.width();
+                            origH1 = node1.height();
+                        }
+                        break;
+                    }
+                    case LiveDsl.HIGHLIGHT: {
+                        AccessibilityNodeInfo found = svc.findNodeForRect(x, y, x2, y2, label);
+                        if (found != null) {
+                            node1 = new TrackedNode(found);
+                            n1x = relX(x, screenW, node1.bounds);
+                            n1y = relY(y, screenH, node1.bounds);
+                            n1x2 = relX(x2, screenW, node1.bounds);
+                            n1y2 = relY(y2, screenH, node1.bounds);
+                            origW1 = node1.width();
+                            origH1 = node1.height();
+                        }
+                        break;
+                    }
+                    case LiveDsl.ARROW:
+                    case LiveDsl.LINE: {
+                        AccessibilityNodeInfo from = svc.findNodeForPoint(x, y,
+                                LiveDsl.LINE.equals(kind) ? label : "");
+                        if (from != null) {
+                            node1 = new TrackedNode(from);
+                            n1x = relX(x, screenW, node1.bounds);
+                            n1y = relY(y, screenH, node1.bounds);
+                            origW1 = node1.width();
+                            origH1 = node1.height();
+                        }
+                        AccessibilityNodeInfo to = svc.findNodeForPoint(x2, y2, label);
+                        if (to != null) {
+                            node2 = new TrackedNode(to);
+                            n2x = relX(x2, screenW, node2.bounds);
+                            n2y = relY(y2, screenH, node2.bounds);
+                        }
+                        break;
+                    }
+                    default:
+                        break;
+                }
+            } catch (Throwable error) {
+                Log.w(TAG, "Unable to resolve annotation target", error);
+                node1 = null;
+                node2 = null;
+            }
         }
     }
 
@@ -101,12 +347,14 @@ final class LiveAnnotationOverlay {
                 removeWindow();
             } else if (service != null) {
                 ensureWindow();
+                if (view != null) scheduleTracking(16L);
             }
         });
     }
 
     static void clear() {
         main.post(() -> {
+            main.removeCallbacks(trackerRunnable);
             if (view != null) view.marks.clear();
             if (view != null) view.invalidate();
             if (!visible) removeWindow();
@@ -118,6 +366,7 @@ final class LiveAnnotationOverlay {
         Runnable task = () -> {
             if (service == null) return;
             if (LiveDsl.CLEAR.equals(action.kind)) {
+                main.removeCallbacks(trackerRunnable);
                 if (view != null) view.marks.clear();
                 if (view != null) view.invalidate();
                 return;
@@ -129,9 +378,15 @@ final class LiveAnnotationOverlay {
             if (LiveDsl.LABEL.equals(action.kind) || LiveDsl.CIRCLE.equals(action.kind)) {
                 color = PALETTE[0];
             }
-            LiveDsl.Action copy = action;
-            view.marks.add(new Mark(copy, color));
+            Mark mark = new Mark(action, color);
+            int width = view.getWidth() > 0 ? view.getWidth()
+                    : service.getResources().getDisplayMetrics().widthPixels;
+            int height = view.getHeight() > 0 ? view.getHeight()
+                    : service.getResources().getDisplayMetrics().heightPixels;
+            mark.resolveTargets(service, width, height);
+            view.marks.add(mark);
             while (view.marks.size() > 14) view.marks.remove(0);
+            scheduleTracking(12L);
             view.invalidate();
         };
         if (Looper.myLooper() == Looper.getMainLooper()) task.run();
@@ -163,6 +418,7 @@ final class LiveAnnotationOverlay {
             wm.addView(view, lp);
             params = lp;
             added = true;
+            scheduleTracking(16L);
         } catch (Exception error) {
             Log.w(TAG, "Unable to add annotation overlay", error);
             added = false;
@@ -170,6 +426,7 @@ final class LiveAnnotationOverlay {
     }
 
     private static void removeWindow() {
+        main.removeCallbacks(trackerRunnable);
         if (!added) return;
         try {
             if (wm != null && view != null) wm.removeView(view);
@@ -201,6 +458,30 @@ final class LiveAnnotationOverlay {
             setLayerType(LAYER_TYPE_HARDWARE, null);
         }
 
+        boolean trackMarks(long now) {
+            if (marks.isEmpty()) return false;
+            int width = getWidth();
+            int height = getHeight();
+            if (width <= 0 || height <= 0) return false;
+            boolean changed = false;
+            Iterator<Mark> iterator = marks.iterator();
+            while (iterator.hasNext()) {
+                Mark mark = iterator.next();
+                if (now - mark.createdAt >= mark.ttl) {
+                    iterator.remove();
+                    changed = true;
+                    continue;
+                }
+                if (mark.hasTargets()) {
+                    if (!mark.refreshTargets(service, width, height)) {
+                        iterator.remove();
+                    }
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
@@ -213,7 +494,7 @@ final class LiveAnnotationOverlay {
             while (iterator.hasNext()) {
                 Mark mark = iterator.next();
                 long age = now - mark.createdAt;
-                if (age >= mark.ttl) {
+                if (age >= mark.ttl || (mark.hasTargets() && !mark.allAlive())) {
                     iterator.remove();
                     continue;
                 }
@@ -228,17 +509,59 @@ final class LiveAnnotationOverlay {
         }
 
         private void drawMark(Canvas canvas, Mark mark, int width, int height, long age, float alpha) {
-            float x = mark.x / 1000f * width;
-            float y = mark.y / 1000f * height;
-            float x2 = mark.x2 / 1000f * width;
-            float y2 = mark.y2 / 1000f * height;
+            float x;
+            float y;
+            float x2;
+            float y2;
+            if (LiveDsl.ARROW.equals(mark.kind) || LiveDsl.LINE.equals(mark.kind)) {
+                if (mark.node1 != null && mark.node1.alive) {
+                    Rect b = mark.node1.bounds;
+                    x = b.left + mark.n1x * b.width();
+                    y = b.top + mark.n1y * b.height();
+                } else {
+                    x = mark.x / 1000f * width;
+                    y = mark.y / 1000f * height;
+                }
+                if (mark.node2 != null && mark.node2.alive) {
+                    Rect b = mark.node2.bounds;
+                    x2 = b.left + mark.n2x * b.width();
+                    y2 = b.top + mark.n2y * b.height();
+                } else {
+                    x2 = mark.x2 / 1000f * width;
+                    y2 = mark.y2 / 1000f * height;
+                }
+            } else if (LiveDsl.HIGHLIGHT.equals(mark.kind)) {
+                if (mark.node1 != null && mark.node1.alive) {
+                    Rect b = mark.node1.bounds;
+                    x = b.left + mark.n1x * b.width();
+                    y = b.top + mark.n1y * b.height();
+                    x2 = b.left + mark.n1x2 * b.width();
+                    y2 = b.top + mark.n1y2 * b.height();
+                } else {
+                    x = mark.x / 1000f * width;
+                    y = mark.y / 1000f * height;
+                    x2 = mark.x2 / 1000f * width;
+                    y2 = mark.y2 / 1000f * height;
+                }
+            } else {
+                if (mark.node1 != null && mark.node1.alive) {
+                    Rect b = mark.node1.bounds;
+                    x = b.left + mark.n1x * b.width();
+                    y = b.top + mark.n1y * b.height();
+                } else {
+                    x = mark.x / 1000f * width;
+                    y = mark.y / 1000f * height;
+                }
+                x2 = mark.x2 / 1000f * width;
+                y2 = mark.y2 / 1000f * height;
+            }
             int base = Color.argb(Math.round(255 * alpha), Color.red(mark.color),
                     Color.green(mark.color), Color.blue(mark.color));
             int white = Color.argb(Math.round(235 * alpha), 255, 252, 246);
             float dp = density;
             switch (mark.kind) {
                 case LiveDsl.CIRCLE: {
-                    float r = Math.max(18f * dp, mark.r / 1000f * width);
+                    float r = Math.max(18f * dp, mark.r / 1000f * width * mark.nodeScale());
                     float pulse = 1f + 0.025f * (float) Math.sin(age / 180f);
                     radiusCircle(canvas, x, y, r * pulse, base, white, dp);
                     if (!mark.label.isEmpty()) {

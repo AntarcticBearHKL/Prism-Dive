@@ -6,6 +6,7 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.hardware.HardwareBuffer;
@@ -38,6 +39,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import androidx.annotation.Nullable;
+
 /**
  * The screen bridge for the agent. It exposes a compact accessibility tree with
  * stable element ids and performs element/coordinate actions on request.
@@ -50,7 +53,24 @@ public final class CreamAccessibilityService extends AccessibilityService {
     private volatile Snapshot lastSnapshot;
     private int snapshotCounter;
     private volatile int eventRevision;
+    private volatile long lastUiEventAt;
+    private volatile long uiEventSeq;
     private int gesturePassToken;
+    private static final int MAX_RESOLVE_NODES = 900;
+
+    /** Timestamp of the most recent non-self UI event, used for event-driven action settling. */
+    public long lastUiEventAt() {
+        return lastUiEventAt;
+    }
+
+    public int eventRevision() {
+        return eventRevision;
+    }
+
+    /** Monotonic sequence of foreign-package UI events (ignores self overlays and IME). */
+    public long uiEventSeq() {
+        return uiEventSeq;
+    }
 
     public static CreamAccessibilityService get() {
         return instance;
@@ -83,9 +103,23 @@ public final class CreamAccessibilityService extends AccessibilityService {
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null) return;
         int type = event.getEventType();
-        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+        boolean uiMutation = type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                || type == AccessibilityEvent.TYPE_VIEW_SCROLLED
+                || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED;
+        if (uiMutation) {
             eventRevision++;
+            CharSequence eventPkg = event.getPackageName();
+            String eventName = eventPkg == null ? "" : eventPkg.toString();
+            if (!eventName.isEmpty() && !eventName.equals(getPackageName())
+                    && !inputMethodPackages.contains(eventName)) {
+                lastUiEventAt = SystemClock.uptimeMillis();
+                uiEventSeq++;
+            }
+        }
+        try {
+            LiveAnnotationOverlay.onAccessibilityEvent(event);
+        } catch (Throwable ignored) {
         }
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             CharSequence pkg = event.getPackageName();
@@ -203,10 +237,18 @@ public final class CreamAccessibilityService extends AccessibilityService {
         return value.get();
     }
 
+    synchronized String nextSnapshotId() {
+        return "s" + (++snapshotCounter);
+    }
+
     public Snapshot snapshot(int maxNodes) {
+        return snapshotInternal(maxNodes, true);
+    }
+
+    private Snapshot snapshotInternal(int maxNodes, boolean publish) {
         int limit = Math.max(40, Math.min(240, maxNodes));
         Snapshot snapshot = new Snapshot();
-        snapshot.id = "s" + (++snapshotCounter);
+        snapshot.id = nextSnapshotId();
         snapshot.revision = eventRevision;
         snapshot.width = getResources().getDisplayMetrics().widthPixels;
         snapshot.height = getResources().getDisplayMetrics().heightPixels;
@@ -217,7 +259,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
             snapshot.outline = "SCREEN " + snapshot.width + "x" + snapshot.height
                     + "\n(no active window)";
             snapshot.outlineHash = snapshot.outline.hashCode();
-            lastSnapshot = snapshot;
+            if (publish) lastSnapshot = snapshot;
             return snapshot;
         }
 
@@ -317,7 +359,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
         snapshot.poorTree = snapshot.nodesUseful < 3;
         snapshot.outline = outline.toString().trim();
         snapshot.outlineHash = snapshot.outline.hashCode();
-        lastSnapshot = snapshot;
+        if (publish) lastSnapshot = snapshot;
         return snapshot;
     }
 
@@ -363,7 +405,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
         }
     }
 
-    private static String label(AccessibilityNodeInfo node) {
+    static String label(AccessibilityNodeInfo node) {
         if (node.isPassword()) return "••••";
         String value = first(node.getText(), node.getContentDescription(), node.getHintText());
         if (value.isEmpty()) {
@@ -384,7 +426,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
         return "";
     }
 
-    private static String role(CharSequence className) {
+    static String role(CharSequence className) {
         if (className == null) return "View";
         String value = className.toString();
         int dot = value.lastIndexOf('.');
@@ -396,7 +438,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
         return value == null ? "" : value.trim();
     }
 
-    private static String shortId(String value) {
+    static String shortId(String value) {
         if (value == null) return "";
         int slash = value.indexOf(":id/");
         if (slash >= 0) return value.substring(slash + 4);
@@ -422,10 +464,33 @@ public final class CreamAccessibilityService extends AccessibilityService {
         }
     }
 
+    private static boolean refreshLiveNode(Node node) {
+        if (node == null || node.info == null) return false;
+        try {
+            if (!node.info.refresh()) return false;
+            Rect bounds = new Rect();
+            node.info.getBoundsInScreen(bounds);
+            if (bounds.width() <= 0 || bounds.height() <= 0) return false;
+            node.left = bounds.left;
+            node.top = bounds.top;
+            node.right = bounds.right;
+            node.bottom = bounds.bottom;
+            node.cxPixel = bounds.centerX();
+            node.cyPixel = bounds.centerY();
+            node.clickable = node.info.isClickable();
+            node.longClickable = node.info.isLongClickable();
+            node.editable = node.info.isEditable();
+            node.enabled = node.info.isEnabled();
+            return true;
+        } catch (Throwable error) {
+            return false;
+        }
+    }
+
     public boolean tapElement(String eid, boolean longPress) {
         AgentControlOverlay.suppress(3000L);
         Node node = node(eid);
-        if (node == null) return false;
+        if (node == null || !refreshLiveNode(node)) return false;
         if (!longPress) {
             AccessibilityNodeInfo clickable = clickable(node.info);
             if (clickable != null) {
@@ -451,6 +516,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
         AgentControlOverlay.suppress(3000L);
         Node node = node(eid);
         if (node == null || node.info == null) return "unknown element " + eid;
+        if (!refreshLiveNode(node)) return "element is no longer on screen";
         if (!node.editable) return "element is not editable";
         try {
             node.info.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
@@ -476,6 +542,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
         AgentControlOverlay.suppress(3000L);
         String value = direction == null ? "" : direction.trim().toLowerCase(Locale.ROOT);
         Node node = eid == null || eid.isEmpty() ? null : node(eid);
+        if (node != null && !refreshLiveNode(node)) node = null;
         AccessibilityNodeInfo scrollable = node == null
                 ? firstScrollable(getRootInActiveWindow()) : scrollable(node.info);
         if (scrollable != null) {
@@ -539,6 +606,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
         AgentControlOverlay.suppress(3000L);
         Node node = node(eid);
         if (node == null || node.info == null) return "unknown element " + eid;
+        if (!refreshLiveNode(node)) return "element is no longer on screen";
         if (!node.editable) return "element is not editable";
         try {
             if (!node.info.performAction(
@@ -639,12 +707,221 @@ public final class CreamAccessibilityService extends AccessibilityService {
         return snapshot == null ? "" : snapshot.packageName;
     }
 
+    private static final class ResolvedCandidate {
+        AccessibilityNodeInfo node;
+        Rect bounds = new Rect();
+        String role = "View";
+        String label = "";
+        String viewId = "";
+        String packageName = "";
+        String labelKey = "";
+        String viewIdKey = "";
+        boolean clickable;
+        boolean editable;
+        long area;
+    }
+
+    private void collectResolvedCandidates(AccessibilityNodeInfo node, int depth,
+                                           List<ResolvedCandidate> out, int[] count) {
+        if (node == null || depth > 45 || count[0] >= MAX_RESOLVE_NODES) return;
+        count[0]++;
+        try {
+            boolean visible = depth == 0 || node.isVisibleToUser();
+            if (visible) {
+                ResolvedCandidate candidate = new ResolvedCandidate();
+                candidate.node = node;
+                node.getBoundsInScreen(candidate.bounds);
+                candidate.area = candidate.bounds.width() > 0 && candidate.bounds.height() > 0
+                        ? (long) candidate.bounds.width() * candidate.bounds.height() : 0L;
+                if (candidate.area > 0) {
+                    candidate.role = role(node.getClassName());
+                    candidate.label = label(node);
+                    candidate.viewId = shortId(node.getViewIdResourceName());
+                    try {
+                        CharSequence pkg = node.getPackageName();
+                        candidate.packageName = pkg == null ? "" : pkg.toString();
+                    } catch (Throwable ignored) {
+                    }
+                    candidate.labelKey = identityKey(candidate.label);
+                    candidate.viewIdKey = identityKey(candidate.viewId);
+                    candidate.clickable = node.isClickable() || node.isLongClickable();
+                    candidate.editable = node.isEditable();
+                    out.add(candidate);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        int children = 0;
+        try {
+            children = node.getChildCount();
+        } catch (Throwable ignored) {
+        }
+        for (int i = 0; i < children && count[0] < MAX_RESOLVE_NODES; i++) {
+            AccessibilityNodeInfo child = null;
+            try {
+                child = node.getChild(i);
+            } catch (Throwable ignored) {
+            }
+            if (child != null) collectResolvedCandidates(child, depth + 1, out, count);
+        }
+    }
+
+    static String identityKey(String value) {
+        if (value == null) return "";
+        return value.toLowerCase(Locale.ROOT)
+                .replaceAll("[\\p{Punct}\\s，。！？、；：\"'“”‘’（）()【】\\[\\]…~～]", "");
+    }
+
+    private static boolean hintMatches(ResolvedCandidate candidate, String hintKey) {
+        if (hintKey.isEmpty()) return false;
+        String labelKey = candidate.labelKey;
+        if (!labelKey.isEmpty() && (labelKey.equals(hintKey)
+                || (labelKey.length() >= 2 && hintKey.contains(labelKey))
+                || (hintKey.length() >= 2 && labelKey.contains(hintKey)))) {
+            return true;
+        }
+        return !candidate.viewIdKey.isEmpty() && (candidate.viewIdKey.equals(hintKey)
+                || (hintKey.length() >= 2 && candidate.viewIdKey.contains(hintKey)));
+    }
+
+    /**
+     * Resolves an annotation point (0–1000 coordinates) to the control it is
+     * marking so the overlay can pin marks to a real accessibility node and let
+     * them follow scrolling/dragging. Prefers nodes whose label matches the
+     * annotation hint, then the smallest meaningful node under the point.
+     */
+    @Nullable
+    public AccessibilityNodeInfo findNodeForPoint(int normX, int normY, String hint) {
+        AccessibilityNodeInfo root = targetRoot();
+        if (root == null) return null;
+        List<ResolvedCandidate> candidates = new ArrayList<>();
+        collectResolvedCandidates(root, 0, candidates, new int[]{0});
+        if (candidates.isEmpty()) return null;
+        int width = Math.max(1, getResources().getDisplayMetrics().widthPixels);
+        int height = Math.max(1, getResources().getDisplayMetrics().heightPixels);
+        int px = clamp(normX, 1000) * width / 1000;
+        int py = clamp(normY, 1000) * height / 1000;
+        long screenArea = Math.max(1L, (long) width * height);
+        String hintKey = identityKey(hint);
+        ResolvedCandidate best = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (ResolvedCandidate candidate : candidates) {
+            Rect bounds = candidate.bounds;
+            if (px < bounds.left || px >= bounds.right || py < bounds.top || py >= bounds.bottom) continue;
+            boolean hintMatched = hintMatches(candidate, hintKey);
+            if (candidate.area > screenArea * 74 / 100 && !hintMatched) continue;
+            int score = 0;
+            if (hintMatched) {
+                score += 10000;
+                if (!hintKey.isEmpty() && candidate.labelKey.equals(hintKey)) score += 2000;
+                if (!hintKey.isEmpty() && candidate.viewIdKey.equals(hintKey)) score += 1000;
+            }
+            if (candidate.clickable) score += 120;
+            if (candidate.editable) score += 120;
+            if (!candidate.label.isEmpty()) score += 80;
+            score += (int) (1500f * (1f - Math.min(1f, (float) candidate.area / screenArea)));
+            if (score > bestScore) {
+                bestScore = score;
+                best = candidate;
+            }
+        }
+        return best == null ? null : best.node;
+    }
+
+    /** Resolves a highlighted rectangle to the primary control inside/overlapping it. */
+    @Nullable
+    public AccessibilityNodeInfo findNodeForRect(int nx1, int ny1, int nx2, int ny2, String hint) {
+        AccessibilityNodeInfo root = targetRoot();
+        if (root == null) return null;
+        List<ResolvedCandidate> candidates = new ArrayList<>();
+        collectResolvedCandidates(root, 0, candidates, new int[]{0});
+        if (candidates.isEmpty()) return null;
+        int width = Math.max(1, getResources().getDisplayMetrics().widthPixels);
+        int height = Math.max(1, getResources().getDisplayMetrics().heightPixels);
+        int px1 = clamp(Math.min(nx1, nx2), 1000) * width / 1000;
+        int py1 = clamp(Math.min(ny1, ny2), 1000) * height / 1000;
+        int px2 = clamp(Math.max(nx1, nx2), 1000) * width / 1000;
+        int py2 = clamp(Math.max(ny1, ny2), 1000) * height / 1000;
+        Rect target = new Rect(px1, py1, Math.max(px1 + 1, px2), Math.max(py1 + 1, py2));
+        long targetArea = Math.max(1L, (long) target.width() * target.height());
+        long screenArea = Math.max(1L, (long) width * height);
+        String hintKey = identityKey(hint);
+        ResolvedCandidate best = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (ResolvedCandidate candidate : candidates) {
+            Rect bounds = candidate.bounds;
+            int left = Math.max(target.left, bounds.left);
+            int top = Math.max(target.top, bounds.top);
+            int right = Math.min(target.right, bounds.right);
+            int bottom = Math.min(target.bottom, bounds.bottom);
+            if (right <= left || bottom <= top) continue;
+            long overlap = (long) (right - left) * (bottom - top);
+            boolean hintMatched = hintMatches(candidate, hintKey);
+            if (candidate.area > screenArea * 82 / 100 && !hintMatched) continue;
+            float cover = overlap / (float) targetArea;
+            float similarity = 1f - Math.min(1f, Math.abs(candidate.area - targetArea)
+                    / (float) Math.max(candidate.area, targetArea));
+            int score = (int) (10000f * cover) + (int) (3000f * similarity);
+            if (hintMatched) {
+                score += 12000;
+                if (!hintKey.isEmpty() && candidate.labelKey.equals(hintKey)) score += 2000;
+            }
+            if (candidate.clickable) score += 150;
+            if (!candidate.label.isEmpty()) score += 100;
+            if (score > bestScore) {
+                bestScore = score;
+                best = candidate;
+            }
+        }
+        return best == null ? null : best.node;
+    }
+
+    /**
+     * Fallback re-locator for an annotation whose AccessibilityNodeInfo could
+     * not be refreshed directly. Only returns a match when the strong identity
+     * (package + role + viewId/label) is unique in the current target tree.
+     */
+    @Nullable
+    public AccessibilityNodeInfo findNodeByIdentity(String viewId, String role, String label,
+                                                    String packageName, Rect nearBounds) {
+        AccessibilityNodeInfo root = targetRoot();
+        if (root == null) return null;
+        List<ResolvedCandidate> candidates = new ArrayList<>();
+        collectResolvedCandidates(root, 0, candidates, new int[]{0});
+        if (candidates.isEmpty()) return null;
+        ResolvedCandidate best = null;
+        int matches = 0;
+        for (ResolvedCandidate candidate : candidates) {
+            if (!packageName.isEmpty() && !packageName.equals(candidate.packageName)) continue;
+            if (role != null && !role.isEmpty() && !role.equals(candidate.role)) continue;
+            boolean match;
+            if (viewId != null && !viewId.isEmpty()) {
+                match = viewId.equals(candidate.viewId)
+                        && (label == null || label.isEmpty() || label.equals(candidate.label));
+            } else if (label != null && !label.isEmpty()) {
+                match = label.equals(candidate.label);
+            } else {
+                match = false;
+            }
+            if (!match) continue;
+            matches++;
+            if (best == null || centerNearer(candidate.bounds, nearBounds, best.bounds)) best = candidate;
+        }
+        return matches == 1 ? best.node : null;
+    }
+
+    private static boolean centerNearer(Rect candidate, @Nullable Rect near, Rect currentBest) {
+        if (near == null) return false;
+        double cx = candidate.exactCenterX() - near.exactCenterX();
+        double cy = candidate.exactCenterY() - near.exactCenterY();
+        double bx = currentBest.exactCenterX() - near.exactCenterX();
+        double by = currentBest.exactCenterY() - near.exactCenterY();
+        return cx * cx + cy * cy < bx * bx + by * by;
+    }
+
     /** Rebuilds a snapshot without replacing {@link #getLastSnapshot()} (for passive HUD polling). */
     public Snapshot peekSnapshot(int maxNodes) {
-        Snapshot saved = lastSnapshot;
-        Snapshot fresh = snapshot(maxNodes);
-        lastSnapshot = saved;
-        return fresh;
+        return snapshotInternal(maxNodes, false);
     }
 
     public boolean swipePoint(int startX, int startY, int endX, int endY, long durationMs) {
@@ -787,40 +1064,152 @@ public final class CreamAccessibilityService extends AccessibilityService {
                 ? callbackExecutor
                 : command -> mainHandler.post(command);
         Runnable request = () -> {
-            try {
-                takeScreenshot(Display.DEFAULT_DISPLAY, executor, new TakeScreenshotCallback() {
-                    @Override
-                    public void onSuccess(ScreenshotResult result) {
-                        Bitmap copy = null;
-                        try {
-                            HardwareBuffer buffer = result.getHardwareBuffer();
-                            try {
-                                Bitmap wrapped = Bitmap.wrapHardwareBuffer(buffer, result.getColorSpace());
-                                if (wrapped != null) {
-                                    copy = wrapped.copy(Bitmap.Config.ARGB_8888, false);
-                                }
-                            } finally {
-                                if (buffer != null) buffer.close();
-                            }
-                        } catch (Throwable failure) {
-                            copy = null;
-                        }
-                        if (copy != null) callback.onSuccess(copy);
-                        else callback.onFailure(AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR);
-                    }
-
-                    @Override
-                    public void onFailure(int failureCode) {
-                        callback.onFailure(failureCode);
-                    }
-                });
-            } catch (Throwable failure) {
-                executor.execute(() -> callback.onFailure(
-                        AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR));
+            AccessibilityWindowInfo window = Build.VERSION.SDK_INT >= 34 ? targetAppWindow() : null;
+            if (window != null) {
+                Rect bounds = new Rect();
+                try {
+                    window.getBoundsInScreen(bounds);
+                } catch (Throwable ignored) {
+                }
+                dispatchScreenshot(window.getId(), bounds, executor, callback, true);
+            } else {
+                dispatchScreenshot(-1, null, executor, callback, false);
             }
         };
         if (Looper.myLooper() == Looper.getMainLooper()) request.run();
         else mainHandler.post(request);
+    }
+
+    /**
+     * Picks the active foreign application window so live screenshots can be
+     * cropped to the target app (no HUD/annotations) while keeping full-screen
+     * coordinate alignment by padding the window bitmap back onto a display-size
+     * canvas. Returns null when PRISM DIVE's own UI is genuinely in front.
+     */
+    @Nullable
+    private AccessibilityWindowInfo targetAppWindow() {
+        if (MainActivity.isShowing() || AgentOverlayActivity.isShowing()
+                || LiveStartActivity.isShowing() || ProviderSettingsActivity.isShowing()) {
+            return null;
+        }
+        String self = getPackageName();
+        try {
+            List<AccessibilityWindowInfo> windows = getWindows();
+            if (windows == null) return null;
+            AccessibilityWindowInfo best = null;
+            int bestScore = Integer.MIN_VALUE;
+            for (AccessibilityWindowInfo window : windows) {
+                if (window == null || window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) {
+                    continue;
+                }
+                AccessibilityNodeInfo root = null;
+                try {
+                    root = window.getRoot();
+                } catch (Throwable ignored) {
+                }
+                if (root == null) continue;
+                CharSequence pkg = null;
+                try {
+                    pkg = root.getPackageName();
+                } catch (Throwable ignored) {
+                }
+                if (pkg == null || self.contentEquals(pkg)) continue;
+                int score = (window.isActive() ? 4 : 0) + (window.isFocused() ? 2 : 0);
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = window;
+                }
+            }
+            return best;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void dispatchScreenshot(int windowId, @Nullable Rect windowBounds, Executor executor,
+                                    ScreenshotRequestCallback callback, boolean allowFallback) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post(() -> dispatchScreenshot(windowId, windowBounds, executor, callback, allowFallback));
+            return;
+        }
+        try {
+            TakeScreenshotCallback platformCallback = new TakeScreenshotCallback() {
+                @Override
+                public void onSuccess(ScreenshotResult result) {
+                    Bitmap copy = decodeScreenshotBitmap(result);
+                    if (copy == null) {
+                        callback.onFailure(AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR);
+                        return;
+                    }
+                    if (windowBounds != null) {
+                        Bitmap padded = padWindowScreenshot(copy, windowBounds);
+                        try {
+                            copy.recycle();
+                        } catch (Throwable ignored) {
+                        }
+                        copy = padded;
+                    }
+                    if (copy != null) callback.onSuccess(copy);
+                    else callback.onFailure(AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR);
+                }
+
+                @Override
+                public void onFailure(int failureCode) {
+                    boolean retryFullDisplay = allowFallback
+                            && failureCode != AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW
+                            && failureCode != AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT;
+                    if (retryFullDisplay) {
+                        mainHandler.post(() -> dispatchScreenshot(-1, null, executor, callback, false));
+                    } else {
+                        callback.onFailure(failureCode);
+                    }
+                }
+            };
+            if (windowId >= 0) {
+                takeScreenshotOfWindow(windowId, executor, platformCallback);
+            } else {
+                takeScreenshot(Display.DEFAULT_DISPLAY, executor, platformCallback);
+            }
+        } catch (Throwable failure) {
+            if (windowId >= 0 && allowFallback) {
+                mainHandler.post(() -> dispatchScreenshot(-1, null, executor, callback, false));
+            } else {
+                executor.execute(() -> callback.onFailure(
+                        AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR));
+            }
+        }
+    }
+
+    @Nullable
+    private static Bitmap decodeScreenshotBitmap(ScreenshotResult result) {
+        if (result == null) return null;
+        try {
+            HardwareBuffer buffer = result.getHardwareBuffer();
+            try {
+                Bitmap wrapped = Bitmap.wrapHardwareBuffer(buffer, result.getColorSpace());
+                if (wrapped != null) return wrapped.copy(Bitmap.Config.ARGB_8888, false);
+            } finally {
+                if (buffer != null) buffer.close();
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    @Nullable
+    private Bitmap padWindowScreenshot(Bitmap windowBitmap, Rect windowBounds) {
+        if (windowBitmap == null) return null;
+        try {
+            int width = Math.max(1, getResources().getDisplayMetrics().widthPixels);
+            int height = Math.max(1, getResources().getDisplayMetrics().heightPixels);
+            Bitmap full = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(full);
+            canvas.drawColor(0xFFF2F0EB);
+            canvas.drawBitmap(windowBitmap, windowBounds.left, windowBounds.top, null);
+            return full;
+        } catch (Throwable failure) {
+            return null;
+        }
     }
 
     /** Captures a bitmap; the caller is responsible for compression and storage. */

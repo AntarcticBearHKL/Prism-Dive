@@ -170,7 +170,7 @@ final class LiveVoiceEngine {
         if (paused) {
             stopListening();
         } else if (continuousEnabled) {
-            scheduleRestart(140L);
+            scheduleRestart(50L);
         }
     }
 
@@ -273,9 +273,13 @@ final class LiveVoiceEngine {
         // UI/beep STREAM_SYSTEM muted while continuous listening is enabled (never
         // notifications long-term, ring, music, or alarms) and mute notification/
         // ring briefly around each start/stop transition.
+        boolean alreadyProtected = systemBeepMuted;
         muteBeepStreamsForStart();
         callback.onVoiceState(true, continuousEnabled ? "聆听中" : "语音已暂停");
-        main.postDelayed(startRunnable, MUTE_BEFORE_START_MS);
+        // Only the first start (or resume after the streams were restored) needs
+        // the full 300ms lead-in. Quick restarts are already muted: start almost
+        // immediately so continuous conversation has no long dead air.
+        main.postDelayed(startRunnable, alreadyProtected ? 36L : MUTE_BEFORE_START_MS);
     }
 
     private void startListeningNow() {
@@ -446,7 +450,7 @@ final class LiveVoiceEngine {
     private void scheduleRestart(long delayMs) {
         if (released || fallback || paused || !continuousEnabled) return;
         main.removeCallbacks(restartRunnable);
-        main.postDelayed(restartRunnable, Math.max(80L, delayMs));
+        main.postDelayed(restartRunnable, Math.max(30L, delayMs));
     }
 
     private final RecognitionListener listener = new RecognitionListener() {
@@ -496,10 +500,10 @@ final class LiveVoiceEngine {
                 case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
                     lastPartial = "";
                     callback.onPartial("");
-                    scheduleRestart(220L);
+                    scheduleRestart(75L);
                     return;
                 case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
-                    scheduleRestart(650L);
+                    scheduleRestart(320L);
                     return;
                 case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
                     continuousEnabled = false;
@@ -513,7 +517,7 @@ final class LiveVoiceEngine {
                     if (!useDefaultLocale) {
                         useDefaultLocale = true;
                         recognizerIntent = buildRecognizerIntent();
-                        scheduleRestart(180L);
+                        scheduleRestart(70L);
                     } else {
                         switchToFallback("系统语音识别不支持当前语言，已切换为点击录音");
                     }
@@ -546,7 +550,7 @@ final class LiveVoiceEngine {
             } else {
                 callback.onPartial("");
             }
-            scheduleRestart(160L);
+            scheduleRestart(65L);
         }
 
         @Override

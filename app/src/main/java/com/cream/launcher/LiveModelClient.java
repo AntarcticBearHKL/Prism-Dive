@@ -132,6 +132,20 @@ final class LiveModelClient {
                 .build();
     }
 
+    /** Opens the Responses WebSocket ahead of the first user turn to hide handshake latency. */
+    void warmUp(LiveAgentConfig.Config cfg) {
+        if (cfg == null || !cfg.available()) return;
+        runOnMain(() -> {
+            if (closed) return;
+            if (wsConnected || wsConnecting || wsRequestRejected
+                    || System.currentTimeMillis() < wsBackoffUntil) {
+                return;
+            }
+            config = cfg;
+            connectWebSocket(null);
+        });
+    }
+
     void startTurn(LiveAgentConfig.Config cfg, String instructions, String prompt, byte[] jpeg,
                    int maxTokens, Callback callback) {
         startTurn(cfg, instructions, prompt, jpeg, maxTokens, false, callback);
@@ -197,7 +211,7 @@ final class LiveModelClient {
         config = cfg;
         long callId = ++callCounter;
         CallData data = new CallData(callId, cfg.modelId, instructions, prompt,
-                jpeg == null ? null : jpeg.clone(), maxTokens <= 0 ? 900 : maxTokens, thinking, callback);
+                jpeg, maxTokens <= 0 ? 900 : maxTokens, thinking, callback);
         // A new turn supersedes anything still streaming.
         if (activeHttpCall != null || (activeData != null && !wsActive)) {
             cancelHttp();
@@ -299,7 +313,7 @@ final class LiveModelClient {
         } catch (Throwable error) {
             wsConnecting = false;
             pendingConnectData = null;
-            wsBackoffUntil = System.currentTimeMillis() + 30_000L;
+            wsBackoffUntil = System.currentTimeMillis() + (data == null ? 1500L : 30_000L);
             startHttpFallback(data);
             return;
         }
@@ -341,7 +355,7 @@ final class LiveModelClient {
         } catch (Throwable error) {
             wsConnecting = false;
             pendingConnectData = null;
-            wsBackoffUntil = System.currentTimeMillis() + 30_000L;
+            wsBackoffUntil = System.currentTimeMillis() + (data == null ? 1500L : 30_000L);
             startHttpFallback(data);
             return;
         }
@@ -373,10 +387,10 @@ final class LiveModelClient {
         socket = null;
         wsConnected = false;
         wsConnecting = false;
-        wsBackoffUntil = System.currentTimeMillis() + 20_000L;
-        Log.w(TAG, "Responses WebSocket closed: " + clip(reason, 120));
         boolean wasActive = wsActive;
         boolean wasQueued = wsQueued;
+        wsBackoffUntil = System.currentTimeMillis() + (wasActive || wasQueued ? 20_000L : 1_800L);
+        Log.w(TAG, "Responses WebSocket closed: " + clip(reason, 120));
         wsActive = false;
         wsQueued = false;
         wsAwaitingTerminal = false;

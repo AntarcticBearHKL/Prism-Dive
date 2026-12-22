@@ -45,7 +45,9 @@ final class LiveHudOverlay {
     private static final int CAPSULE_ESTIMATE_WIDTH_DP = 292;
     private static final int PANEL_MARGIN_DP = 6;
     private static final int PANEL_TOP_GAP_DP = 6;
+    private static final long REFRESH_COALESCE_MS = 70L;
     private static final Handler main = new Handler(Looper.getMainLooper());
+    private static boolean refreshPending;
 
     private static CreamAccessibilityService service;
     private static WindowManager wm;
@@ -76,6 +78,12 @@ final class LiveHudOverlay {
     private static int screenTouchSlop;
 
     private static final Runnable ownRecheckRunnable = () -> refreshFromActiveWindow();
+
+    private static final Runnable coalescedRefreshRunnable = () -> {
+        refreshPending = false;
+        if (!attached || !LiveAgentSession.isSessionActive()) return;
+        refreshState();
+    };
 
     private static final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override
@@ -132,6 +140,8 @@ final class LiveHudOverlay {
         receiverRegistered = false;
         attached = false;
         main.removeCallbacks(ownRecheckRunnable);
+        main.removeCallbacks(coalescedRefreshRunnable);
+        refreshPending = false;
         main.post(() -> {
             removeAllWindows();
             LiveThoughtOverlay.setVisible(false);
@@ -173,6 +183,7 @@ final class LiveHudOverlay {
                     wm.updateViewLayout(panel, panelLp);
                 } catch (Exception ignored) {
                 }
+                panel.post(LiveHudOverlay::applyPanelHeightCap);
             }
             refreshState();
         });
@@ -240,6 +251,7 @@ final class LiveHudOverlay {
             LiveThoughtOverlay.setVisible(true);
             panelExpanded = true;
             showPanel();
+            LiveAgentSession.onHudPanelChanged(true);
         });
     }
 
@@ -406,6 +418,8 @@ final class LiveHudOverlay {
 
     static void onSessionEnded() {
         main.post(() -> {
+            main.removeCallbacks(coalescedRefreshRunnable);
+            refreshPending = false;
             panelExpanded = false;
             hideAllOverlays();
             LiveAnnotationOverlay.clear();
@@ -425,7 +439,10 @@ final class LiveHudOverlay {
             if (session.isApprovalPending() && overlayVisible && !panelExpanded && !lockedHidden) {
                 expandPanel();
             }
-            refreshState();
+            if (!refreshPending) {
+                refreshPending = true;
+                main.postDelayed(coalescedRefreshRunnable, REFRESH_COALESCE_MS);
+            }
         });
     }
 
@@ -448,6 +465,12 @@ final class LiveHudOverlay {
         if (!overlayVisible || lockedHidden || !LiveAgentSession.isSessionActive()) return;
         if (panelExpanded) showPanel();
         else showCapsule();
+    }
+
+    private static void refreshStateNow() {
+        main.removeCallbacks(coalescedRefreshRunnable);
+        refreshPending = false;
+        refreshState();
     }
 
     // ------------------------------------------------------------------ capsule
@@ -509,7 +532,7 @@ final class LiveHudOverlay {
             } catch (Exception ignored) {
             }
         }
-        refreshState();
+        refreshStateNow();
         LiveAnnotationOverlay.setVisible(true);
         LiveThoughtOverlay.setVisible(true);
     }
@@ -649,8 +672,10 @@ final class LiveHudOverlay {
     private static void expandPanel() {
         if (!attached || service == null || wm == null) return;
         if (!overlayVisible) return;
+        boolean changed = !panelExpanded;
         panelExpanded = true;
         showPanel();
+        if (changed) LiveAgentSession.onHudPanelChanged(true);
     }
 
     private static void collapseToCapsule() {
@@ -661,6 +686,7 @@ final class LiveHudOverlay {
         if (wasExpanded) {
             LiveAgentSession s = LiveAgentSession.current();
             if (s != null) s.markHudCollapsedForCleanFrame();
+            LiveAgentSession.onHudPanelChanged(false);
         }
         if (overlayVisible && LiveAgentSession.isSessionActive()) showCapsule();
     }
@@ -691,7 +717,10 @@ final class LiveHudOverlay {
                 wm.addView(panel, lp);
                 panelAdded = true;
                 animatePanelIn();
-                panel.post(() -> applyGestureExclusion(panel));
+                panel.post(() -> {
+                    applyPanelHeightCap();
+                    applyGestureExclusion(panel);
+                });
             } catch (Exception error) {
                 Log.w(TAG, "Unable to add live panel", error);
                 panelAdded = false;
@@ -704,14 +733,50 @@ final class LiveHudOverlay {
             } catch (Exception ignored) {
             }
         }
-        refreshState();
+        refreshStateNow();
+        panel.post(() -> {
+            applyPanelHeightCap();
+            applyGestureExclusion(panel);
+        });
         LiveAnnotationOverlay.setVisible(true);
         LiveThoughtOverlay.setVisible(true);
+    }
+
+    private static void applyPanelHeightCap() {
+        if (!panelAdded || panel == null || panelLp == null || wm == null) return;
+        int contentHeight = 0;
+        try {
+            if (panel instanceof ViewGroup && ((ViewGroup) panel).getChildCount() > 0) {
+                contentHeight = ((ViewGroup) panel).getChildAt(0).getHeight();
+            }
+        } catch (Throwable ignored) {
+        }
+        if (contentHeight <= 0) return;
+        int maxHeight = maxPanelHeightPx();
+        int wanted = contentHeight > maxHeight ? maxHeight : WindowManager.LayoutParams.WRAP_CONTENT;
+        if (panelLp.height != wanted) {
+            panelLp.height = wanted;
+            try {
+                wm.updateViewLayout(panel, panelLp);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static int maxPanelHeightPx() {
+        int available = Math.max(dp(220), screenH - statusBarHeight() - dp(24));
+        int cap = Math.max(dp(200), Math.round(screenH * 0.64f));
+        return Math.min(available, cap);
     }
 
     private static View buildPanel() {
         try {
             View root = LayoutInflater.from(service).inflate(R.layout.live_hud_panel, null);
+            root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> applyPanelHeightCap());
+            View content = root.findViewById(R.id.live_panel_root);
+            if (content != null) {
+                content.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> applyPanelHeightCap());
+            }
             View collapse = root.findViewById(R.id.live_panel_collapse);
             if (collapse != null) collapse.setOnClickListener(v -> collapseToCapsule());
             View drive = root.findViewById(R.id.live_chip_drive);

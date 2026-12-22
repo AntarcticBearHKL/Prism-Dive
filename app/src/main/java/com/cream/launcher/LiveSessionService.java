@@ -12,8 +12,11 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 
 import androidx.annotation.Nullable;
@@ -42,6 +45,16 @@ public final class LiveSessionService extends Service {
     private LiveAgentSession session;
     private PowerManager.WakeLock screenWakeLock;
     private boolean foregroundStarted;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private String lastNotifiedLabel = "";
+    private String pendingNotifiedLabel = "";
+    private long lastNotifyAt;
+    private static final long NOTIFY_MIN_GAP_MS = 600L;
+    private final Runnable deferredNotifyRunnable = () -> {
+        if (!foregroundStarted) return;
+        String label = pendingNotifiedLabel;
+        if (label != null && !label.isEmpty()) notifyStatusNow(label);
+    };
 
     static void start(Context context, int resultCode, Intent data) {
         if (context == null || data == null) return;
@@ -100,9 +113,30 @@ public final class LiveSessionService extends Service {
     static void updateStatus(String label) {
         LiveSessionService svc = current;
         if (svc == null) return;
+        svc.scheduleStatus(label == null ? "" : label);
+    }
+
+    private void scheduleStatus(String label) {
+        String target = label;
+        long now = SystemClock.uptimeMillis();
+        if (target.equals(lastNotifiedLabel) && now - lastNotifyAt < 1500L) return;
+        if (lastNotifyAt > 0L && now - lastNotifyAt < NOTIFY_MIN_GAP_MS) {
+            pendingNotifiedLabel = target;
+            mainHandler.removeCallbacks(deferredNotifyRunnable);
+            mainHandler.postDelayed(deferredNotifyRunnable, NOTIFY_MIN_GAP_MS - (now - lastNotifyAt));
+            return;
+        }
+        notifyStatusNow(target);
+    }
+
+    private void notifyStatusNow(String label) {
+        mainHandler.removeCallbacks(deferredNotifyRunnable);
+        pendingNotifiedLabel = "";
+        lastNotifiedLabel = label == null ? "" : label;
+        lastNotifyAt = SystemClock.uptimeMillis();
         try {
-            NotificationManager manager = (NotificationManager) svc.getSystemService(NOTIFICATION_SERVICE);
-            if (manager != null) manager.notify(NOTIFICATION_ID, svc.buildNotification(label));
+            NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (manager != null) manager.notify(NOTIFICATION_ID, buildNotification(label));
         } catch (Throwable ignored) {
         }
     }
@@ -335,6 +369,10 @@ public final class LiveSessionService extends Service {
     }
 
     private void cleanup() {
+        mainHandler.removeCallbacks(deferredNotifyRunnable);
+        pendingNotifiedLabel = "";
+        lastNotifiedLabel = "";
+        lastNotifyAt = 0L;
         if (screenSource != null) {
             try {
                 screenSource.stop();

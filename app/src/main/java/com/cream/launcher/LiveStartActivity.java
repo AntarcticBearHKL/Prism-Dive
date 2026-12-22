@@ -60,6 +60,21 @@ public final class LiveStartActivity extends Activity {
     private TextView statusView;
     private boolean configureOnly;
     private boolean launchedLive;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private int finishPollAttempt;
+    private final Runnable finishPoll = new Runnable() {
+        @Override
+        public void run() {
+            if (isFinishing() || isDestroyed()) return;
+            finishPollAttempt++;
+            if (LiveAgentSession.isSessionActive() || finishPollAttempt >= 24) {
+                mainHandler.postDelayed(LiveStartActivity.this::finish,
+                        LiveAgentSession.isSessionActive() ? 70L : 0L);
+                return;
+            }
+            mainHandler.postDelayed(this, 30L);
+        }
+    };
 
     static void start(Context context) {
         if (context == null) return;
@@ -229,14 +244,18 @@ public final class LiveStartActivity extends Activity {
             return;
         }
         LiveSessionService.startAccessibility(this);
-        // Keep this Activity resumed briefly so the foreground service can
-        // promote itself with the while-in-use microphone type while the app
-        // is still visibly in front (Android 14+ requirement).
-        new Handler(Looper.getMainLooper()).postDelayed(this::finish, 520L);
+        // Keep this Activity resumed only until the foreground service has
+        // promoted itself and the session is active (while-in-use microphone
+        // requirement on Android 14+), then close immediately instead of
+        // blocking the screen for a fixed 520ms.
+        finishPollAttempt = 0;
+        mainHandler.removeCallbacks(finishPoll);
+        mainHandler.postDelayed(finishPoll, 30L);
     }
 
     @Override
     protected void onDestroy() {
+        mainHandler.removeCallbacks(finishPoll);
         AgentLauncherOverlay.onOwnUiHidden();
         LiveHudOverlay.onOwnActivityClosed();
         super.onDestroy();

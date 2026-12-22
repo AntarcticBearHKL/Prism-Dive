@@ -111,6 +111,36 @@ final class LiveAgentSession {
         s.main.post(() -> s.setScreenInteractive(interactive));
     }
 
+    static void onHudPanelChanged(boolean expanded) {
+        LiveAgentSession s = current;
+        if (s == null || !s.active) return;
+        s.main.post(s::updateCapturePolicy);
+    }
+
+    private void updateCapturePolicy() {
+        if (screen == null) return;
+        boolean panelOpen = LiveHudOverlay.isPanelExpanded();
+        // Pause polling while an idle panel is open, but keep feeding an in-flight
+        // turn so its continuation never waits on a paused capture source.
+        boolean paused = !active || ownUiForeground || !screenInteractive
+                || (panelOpen && !turnActive && pendingContextGen < 0);
+        screen.setCapturePaused(paused);
+        screen.setHighFrequency(active && turnActive && !paused);
+    }
+
+    private void resetBargeCandidate() {
+        bargeCandidateNorm = "";
+        bargeCandidateAt = 0L;
+    }
+
+    private static int commonPrefixLength(String a, String b) {
+        if (a == null || b == null) return 0;
+        int limit = Math.min(a.length(), b.length());
+        int i = 0;
+        while (i < limit && a.charAt(i) == b.charAt(i)) i++;
+        return i;
+    }
+
     // ------------------------------------------------------------------ fields
 
     private final Context app;
@@ -125,6 +155,7 @@ final class LiveAgentSession {
     private LiveVoiceEngine voice;
     private LiveTts tts;
     private ExecutorService actionExecutor;
+    private ExecutorService contextExecutor;
     private AgentRun mirror;
     private String taskId = "";
     private String sessionId = "";
@@ -202,7 +233,28 @@ final class LiveAgentSession {
     private long stableSince;
     private String lastProactiveSig = "";
     private boolean bargeInTriggered;
-    private final Runnable bargeResetRunnable = () -> bargeInTriggered = false;
+    private String bargeCandidateNorm = "";
+    private long bargeCandidateAt;
+    private final Runnable bargeResetRunnable = () -> {
+        bargeInTriggered = false;
+        resetBargeCandidate();
+    };
+
+    private static final int MAX_CONTEXT_RETRIES = 22;
+    private int pendingContextGen = -1;
+    private int pendingContextRetry;
+    private int contextInFlightGen = -1;
+    private long turnStartedAt;
+    private long contextSnapshotMs;
+    private long turnContextPreparedAt;
+    private int batchActionCount;
+    private long lastProactiveEventRevision = -1;
+    private long lastProactiveEventAt = -1;
+    private final Runnable contextRetryRunnable = () -> {
+        if (!active || !turnActive) return;
+        int gen = pendingContextGen;
+        if (gen == turnGen) sendTurnContext(gen, pendingContextRetry + 1);
+    };
 
     private final Runnable observationLoop = new Runnable() {
         @Override
@@ -213,7 +265,7 @@ final class LiveAgentSession {
             } catch (Throwable error) {
                 Log.w(TAG, "Observation tick failed", error);
             }
-            if (active) main.postDelayed(this, 1900L);
+            if (active) main.postDelayed(this, 850L);
         }
     };
 
@@ -244,7 +296,18 @@ final class LiveAgentSession {
             t.setDaemon(true);
             return t;
         });
+        contextExecutor = Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "prism-live-context");
+            t.setDaemon(true);
+            return t;
+        });
         modelClient = new LiveModelClient(sessionId);
+        if (config.available()) {
+            try {
+                modelClient.warmUp(config);
+            } catch (Throwable ignored) {
+            }
+        }
         voice = new LiveVoiceEngine(app, voiceCallback);
         tts = new LiveTts(app, ttsCallback);
         companionText = "我在。直接说你要做什么，我会边操作边圈出重点。";
@@ -264,6 +327,9 @@ final class LiveAgentSession {
         latencyLabel = config.available() ? "实时流 · 待命" : "未配置 Key";
         lastProactiveAt = System.currentTimeMillis();
         lastTurnEndAt = lastProactiveAt;
+        lastProactiveEventRevision = -1;
+        lastProactiveEventAt = -1;
+        updateCapturePolicy();
         LiveAnnotationOverlay.setVisible(false);
         if (voice != null) {
             voice.start();
@@ -329,6 +395,10 @@ final class LiveAgentSession {
                 } catch (Throwable ignored) {
                 }
                 modelClient = new LiveModelClient(sessionId);
+                try {
+                    modelClient.warmUp(config);
+                } catch (Throwable ignored) {
+                }
             }
             notifyState();
         } else if (!fresh.available()) {
@@ -386,6 +456,14 @@ final class LiveAgentSession {
             List<Runnable> pending = actionExecutor.shutdownNow();
             if (!pending.isEmpty()) Log.d(TAG, "Dropped queued actions: " + pending.size());
         }
+        pendingContextGen = -1;
+        contextInFlightGen = -1;
+        main.removeCallbacks(contextRetryRunnable);
+        if (contextExecutor != null) {
+            contextExecutor.shutdownNow();
+            contextExecutor = null;
+        }
+        resetBargeCandidate();
         if (voice != null) {
             try {
                 voice.destroy();
@@ -688,6 +766,7 @@ final class LiveAgentSession {
         if (ownUiForeground == own) return;
         ownUiForeground = own;
         if (!active) return;
+        updateCapturePolicy();
         if (own) {
             if (turnActive || approvalPending) {
                 interruptTurnInternal("own_ui", false);
@@ -701,6 +780,9 @@ final class LiveAgentSession {
             LiveSessionService.updateStatus(statusLabel());
         } else {
             stableSig = "";
+            stableSince = 0L;
+            lastProactiveEventRevision = -1;
+            lastProactiveEventAt = -1;
             if (voice != null) voice.setPaused(ttsSpeaking || !screenInteractive);
             if (screenInteractive) {
                 uiState = UI_LISTENING;
@@ -720,6 +802,7 @@ final class LiveAgentSession {
     private void setScreenInteractive(boolean interactive) {
         screenInteractive = interactive;
         if (!active) return;
+        updateCapturePolicy();
         if (!interactive) {
             if (tts != null) tts.stop();
             if (voice != null) voice.setPaused(true);
@@ -730,6 +813,9 @@ final class LiveAgentSession {
             LiveSessionService.updateStatus(statusLabel());
         } else {
             stableSig = "";
+            stableSince = 0L;
+            lastProactiveEventRevision = -1;
+            lastProactiveEventAt = -1;
             if (voice != null) voice.setPaused(ttsSpeaking || ownUiForeground);
             if (!ownUiForeground) {
                 uiState = UI_LISTENING;
@@ -782,7 +868,33 @@ final class LiveAgentSession {
                 main.postDelayed(bargeResetRunnable, 3200L);
                 if (turnActive && !bargeInTriggered && !ownUiForeground) {
                     String norm = LiveSafety.normalizePhrase(partialText);
-                    if (norm.length() >= 2 || LiveSafety.isStopWord(partialText)) {
+                    boolean stop = LiveSafety.isStopWord(partialText);
+                    boolean commit = stop;
+                    long now = SystemClock.uptimeMillis();
+                    if (!stop && norm.length() >= 2) {
+                        if (bargeCandidateNorm.isEmpty()) {
+                            bargeCandidateNorm = norm;
+                            bargeCandidateAt = now;
+                        } else if (!norm.equals(bargeCandidateNorm)) {
+                            long elapsed = now - bargeCandidateAt;
+                            boolean consistent = norm.startsWith(bargeCandidateNorm)
+                                    || bargeCandidateNorm.startsWith(norm)
+                                    || commonPrefixLength(norm, bargeCandidateNorm) >= 2;
+                            // Require two consistent partial updates (or a stop
+                            // word) so a single spurious background partial does
+                            // not cancel an in-flight turn.
+                            if (consistent && elapsed >= 90L && norm.length() >= 2) {
+                                commit = true;
+                            } else if (!consistent) {
+                                bargeCandidateNorm = norm;
+                                bargeCandidateAt = now;
+                            }
+                        }
+                    } else if (norm.isEmpty()) {
+                        resetBargeCandidate();
+                    }
+                    if (commit) {
+                        resetBargeCandidate();
                         bargeInTriggered = true;
                         interruptTurnInternal("voice_barge_in", true);
                         statusDetail = "听到你说话了 · 我在听";
@@ -798,6 +910,7 @@ final class LiveAgentSession {
                 if (!active) return;
                 partialText = "";
                 bargeInTriggered = false;
+                resetBargeCandidate();
                 main.removeCallbacks(bargeResetRunnable);
                 if (ownUiForeground) return;
                 handleUserInput(text, "voice");
@@ -841,6 +954,7 @@ final class LiveAgentSession {
 
     private void handleUserInput(String raw, String source) {
         if (!active) return;
+        resetBargeCandidate();
         String text = raw == null ? "" : raw.trim();
         if (text.isEmpty()) return;
         // Approval can be answered naturally by voice or text.
@@ -1060,10 +1174,17 @@ final class LiveAgentSession {
         actionsAttempted = false;
         sawAnyLine = false;
         pendingTasks = 0;
+        batchActionCount = 0;
         lastSayText = "";
         guideNoticeShown = false;
         sensitiveNoticeShown = false;
         openIssuedThisTurn = false;
+        pendingContextGen = -1;
+        pendingContextRetry = 0;
+        main.removeCallbacks(contextRetryRunnable);
+        turnStartedAt = SystemClock.uptimeMillis();
+        contextSnapshotMs = 0L;
+        turnContextPreparedAt = 0L;
         turnContinuationSummary = continuationSummary == null ? "" : continuationSummary;
         if (!continuation) turnResultLines.clear();
         if (proactive) {
@@ -1077,6 +1198,7 @@ final class LiveAgentSession {
         }
         lastTransport = "";
         lastTtftMs = -1L;
+        updateCapturePolicy();
         Log.i(TAG, "turn gen=" + gen + " proactive=" + proactive + " continuation=" + continuation
                 + " thinking=" + askThinking + " mode=" + mode);
         notifyState();
@@ -1085,6 +1207,7 @@ final class LiveAgentSession {
 
     private void sendTurnContext(int gen, int frameRetry) {
         if (!active || gen != turnGen || !turnActive) return;
+        if (contextInFlightGen == gen) return;
         CreamAccessibilityService svc = CreamAccessibilityService.get();
         if (svc == null) {
             failTurn(gen, "无障碍服务未连接，无法读取屏幕。");
@@ -1101,22 +1224,56 @@ final class LiveAgentSession {
         boolean cleanPending = cleanAfter > 0L && (frame == null || frame.capturedAt < cleanAfter - 15L);
         boolean framePending = screen != null
                 && (frame == null || (frame.generation != screenGen && !frameFreshAfterChange) || cleanPending);
-        int maxFrameRetries = screen != null && screen.isAccessibilityMode() ? 22 : 8;
+        int maxFrameRetries = screen != null && screen.isAccessibilityMode() ? MAX_CONTEXT_RETRIES : 8;
         if (framePending && frameRetry < maxFrameRetries) {
-            main.postDelayed(() -> {
-                if (active && gen == turnGen && turnActive) sendTurnContext(gen, frameRetry + 1);
-            }, 140L);
+            pendingContextGen = gen;
+            pendingContextRetry = frameRetry;
+            if (screen != null) screen.requestCaptureNow(true);
+            main.removeCallbacks(contextRetryRunnable);
+            main.postDelayed(contextRetryRunnable, 230L);
             return;
         }
+        pendingContextGen = -1;
+        main.removeCallbacks(contextRetryRunnable);
         cleanFrameAfter = 0L;
-        CreamAccessibilityService.Snapshot snapshot;
+        final CreamAccessibilityService serviceRef = svc;
+        final int maxNodes = turnProactive ? 64 : 120;
+        final long submitAt = SystemClock.uptimeMillis();
+        contextInFlightGen = gen;
+        ExecutorService executor = contextExecutor;
+        if (executor == null) return;
         try {
-            final int maxNodes = turnProactive ? 64 : 120;
-            snapshot = svc.snapshot(maxNodes);
+            executor.execute(() -> {
+                CreamAccessibilityService.Snapshot snapshot = null;
+                Throwable failure = null;
+                try {
+                    snapshot = serviceRef.snapshot(maxNodes);
+                } catch (Throwable error) {
+                    failure = error;
+                }
+                final CreamAccessibilityService.Snapshot built = snapshot;
+                final Throwable snapshotFailure = failure;
+                final long elapsed = SystemClock.uptimeMillis() - submitAt;
+                main.post(() -> {
+                    if (contextInFlightGen == gen) contextInFlightGen = -1;
+                    if (!active || gen != turnGen || !turnActive) return;
+                    if (snapshotFailure != null) {
+                        failTurn(gen, "读取屏幕失败：" + shortMessage(snapshotFailure));
+                        return;
+                    }
+                    contextSnapshotMs = elapsed;
+                    onTurnSnapshotReady(gen, built);
+                });
+            });
         } catch (Throwable error) {
-            failTurn(gen, "读取屏幕失败：" + shortMessage(error));
-            return;
+            if (contextInFlightGen == gen) contextInFlightGen = -1;
+            failTurn(gen, "无法准备屏幕上下文");
         }
+    }
+
+    private void onTurnSnapshotReady(int gen,
+                                     @Nullable CreamAccessibilityService.Snapshot snapshot) {
+        if (!active || gen != turnGen || !turnActive) return;
         if (snapshot == null || snapshot.hidden) {
             failTurn(gen, "当前没有可读取的窗口。");
             return;
@@ -1135,6 +1292,7 @@ final class LiveAgentSession {
             return;
         }
         if (LiveAgentSession.current() == null) return; // session ended while capturing
+        long changedAt = lastPackageChangeAt;
         turnSnapshotId = snapshot.id;
         turnPackage = pkg;
         turnAppLabel = snapshot.appLabel == null || snapshot.appLabel.isEmpty() ? pkg : snapshot.appLabel;
@@ -1166,6 +1324,12 @@ final class LiveAgentSession {
             frameNote = "暂时没有屏幕画面，只有无障碍树。";
         }
         String prompt = buildPrompt(snapshot, allowControl, frameNote);
+        turnContextPreparedAt = SystemClock.uptimeMillis();
+        Log.i(TAG, "context gen=" + gen + " snapshotMs=" + contextSnapshotMs
+                + " prepMs=" + Math.max(0L, turnContextPreparedAt - turnStartedAt - contextSnapshotMs)
+                + " frameAgeMs=" + (usableFrame == null ? -1L : usableFrame.ageMs())
+                + " jpegBytes=" + (jpeg == null ? 0 : jpeg.length)
+                + " nodes=" + snapshot.nodesUseful + " promptChars=" + prompt.length());
         final boolean capturedThinking = turnThinkingRequested;
         int maxTokens = turnProactive ? 180 : (capturedThinking ? 4096 : 900);
         final int capturedGen = gen;
@@ -1206,6 +1370,9 @@ final class LiveAgentSession {
                     latencyLabel = latencyLabel();
                     statusDetail = capturedProactive ? "陪伴观察中…"
                             : (capturedContinuation ? "正在继续操作…" : "正在组织回应…");
+                    Log.i(TAG, "latency gen=" + capturedGen + " ttftMs=" + ttftMs
+                            + " turnToFirstTokenMs=" + (SystemClock.uptimeMillis() - turnStartedAt)
+                            + " contextMs=" + contextSnapshotMs);
                     notifyHudOnly();
                 });
             }
@@ -1232,15 +1399,16 @@ final class LiveAgentSession {
         if (!frameNote.isEmpty()) sb.append("【画面说明】").append(frameNote).append("\n");
         sb.append("【无障碍树（eid 仅本轮有效）】\n");
         String outline = snapshot.outline == null ? "" : snapshot.outline;
-        int maxOutline = turnProactive ? 2800 : 4800;
+        int maxOutline = turnProactive ? 2800 : (turnContinuation ? 3600 : 4800);
         if (outline.length() > maxOutline) outline = outline.substring(0, maxOutline) + "\n…(已截断)";
         sb.append(outline).append("\n");
         if (!history.isEmpty()) {
             sb.append("【最近脉络】\n");
+            int historyLimit = turnContinuation ? 4 : 8;
             int count = 0;
             int total = history.size();
             for (String line : history) {
-                if (count++ < Math.max(0, total - 8)) continue;
+                if (count++ < Math.max(0, total - historyLimit)) continue;
                 sb.append(line).append("\n");
             }
         }
@@ -1269,8 +1437,11 @@ final class LiveAgentSession {
         uiState = UI_ERROR;
         turnActive = false;
         turnTerminal = true;
+        pendingContextGen = -1;
+        main.removeCallbacks(contextRetryRunnable);
         LiveThoughtOverlay.finishTurn();
         lastTurnEndAt = System.currentTimeMillis();
+        updateCapturePolicy();
         notifyState();
         main.postDelayed(() -> {
             if (active && !turnActive && uiState == UI_ERROR && !needsKey()) {
@@ -1343,6 +1514,7 @@ final class LiveAgentSession {
                     break;
                 }
                 actionsAttempted = true;
+                if (!allowBatchAction()) break;
                 enqueueAction(gen, action);
                 break;
             case LiveDsl.TAP:
@@ -1371,6 +1543,7 @@ final class LiveAgentSession {
                     break;
                 }
                 actionsAttempted = true;
+                if (!allowBatchAction()) break;
                 enqueueAction(gen, action);
                 break;
             case LiveDsl.OPEN:
@@ -1393,6 +1566,7 @@ final class LiveAgentSession {
                     break;
                 }
                 actionsAttempted = true;
+                if (!allowBatchAction()) break;
                 openIssuedThisTurn = true;
                 enqueueAction(gen, action);
                 break;
@@ -1427,6 +1601,16 @@ final class LiveAgentSession {
         } else {
             notifyHudOnly();
         }
+    }
+
+    private boolean allowBatchAction() {
+        if (batchActionCount >= 3) {
+            statusDetail = "单批最多连续 3 个动作，等新画面继续";
+            notifyHudOnly();
+            return false;
+        }
+        batchActionCount++;
+        return true;
     }
 
     private void enqueueAction(int gen, LiveDsl.Action action) {
@@ -1466,7 +1650,9 @@ final class LiveAgentSession {
     private void onModelTerminal(int gen, boolean ok, boolean interrupted, String error, String transport, long ttft) {
         if (gen != turnGen || !turnActive) return;
         Log.i(TAG, "model terminal gen=" + gen + " ok=" + ok + " interrupted=" + interrupted + " transport=" + transport
-                + " ttft=" + ttft + (error == null ? "" : " error=" + clip(error, 120)));
+                + " ttft=" + ttft + " turnMs=" + (SystemClock.uptimeMillis() - turnStartedAt)
+                + " contextMs=" + contextSnapshotMs
+                + (error == null ? "" : " error=" + clip(error, 120)));
         LiveThoughtOverlay.finishTurn();
         if (transport != null && !transport.isEmpty()) lastTransport = transport;
         if (ttft >= 0L) lastTtftMs = ttft;
@@ -1476,9 +1662,12 @@ final class LiveAgentSession {
             turnTerminal = true;
             turnDone = true;
             pendingTasks = 0;
+            pendingContextGen = -1;
+            main.removeCallbacks(contextRetryRunnable);
             uiState = screenInteractive && !ownUiForeground ? UI_LISTENING : UI_PAUSED;
             statusDetail = "已打断 · 听你说";
             lastTurnEndAt = System.currentTimeMillis();
+            updateCapturePolicy();
             notifyState();
             return;
         }
@@ -1494,6 +1683,7 @@ final class LiveAgentSession {
                 uiState = screenInteractive && !ownUiForeground ? UI_LISTENING : UI_PAUSED;
                 statusDetail = "陪伴观察暂时不可用 · 待命";
                 lastTurnEndAt = System.currentTimeMillis();
+                updateCapturePolicy();
                 notifyState();
                 return;
             }
@@ -1512,6 +1702,7 @@ final class LiveAgentSession {
             pendingTasks = 0;
             uiState = UI_ERROR;
             lastTurnEndAt = System.currentTimeMillis();
+            updateCapturePolicy();
             notifyState();
             main.postDelayed(() -> {
                 if (active && !turnActive && uiState == UI_ERROR && !needsKey()) {
@@ -1574,6 +1765,7 @@ final class LiveAgentSession {
             if (mirror != null) mirror.appendLiveCompanion(companionText);
             uiState = UI_LISTENING;
             statusDetail = "已到单轮步数上限 · 听你继续安排";
+            updateCapturePolicy();
             notifyState();
             return;
         }
@@ -1585,26 +1777,40 @@ final class LiveAgentSession {
             if (mirror != null) mirror.appendLiveCompanion(companionText);
             uiState = UI_LISTENING;
             statusDetail = "检测到重复动作 · 已暂停自动继续";
+            updateCapturePolicy();
             notifyState();
             return;
         }
-        // Complete the visible turn, then schedule a fresh observation-based continuation.
+        // Complete the visible turn, force a fresh post-action frame, and start the
+        // continuation immediately (no fixed 300ms sleep; sendTurnContext waits for
+        // the newly captured generation via the frame callback).
         turnActive = false;
         turnTerminal = false;
         turnDraining = false;
         stepCount++;
-        final int genForDelay = gen;
+        final int genForNext = gen;
         final String carried = results;
         final boolean wasCont = wasContinuation;
+        final long nextAt = SystemClock.uptimeMillis();
+        if (screen != null) {
+            screen.invalidateFence();
+            screen.requestCaptureNow(true);
+        }
+        updateCapturePolicy();
         uiState = UI_OBSERVING;
         statusDetail = "正在查看操作后的画面…";
+        Log.i(TAG, "continuation scheduled gen=" + gen + " step=" + stepCount
+                + " afterActionTurnMs=" + (nextAt - turnStartedAt)
+                + " continuation=" + wasCont);
         notifyState();
-        main.postDelayed(() -> {
+        main.post(() -> {
             if (!active || ownUiForeground || !screenInteractive) return;
-            if (turnActive || genForDelay != turnGen) return;
+            if (turnActive || genForNext != turnGen) return;
             if (mode != LiveAgentConfig.MODE_DRIVE) return;
+            Log.i(TAG, "continuation start gen=" + genForNext + " gapMs="
+                    + (SystemClock.uptimeMillis() - nextAt));
             startModelTurn(false, true, carried);
-        }, 300L);
+        });
     }
 
     private void finishTurnToIdle() {
@@ -1628,6 +1834,7 @@ final class LiveAgentSession {
         if (uiState != UI_ERROR || config.available()) {
             uiState = screenInteractive && !ownUiForeground ? UI_LISTENING : UI_PAUSED;
         }
+        updateCapturePolicy();
         notifyState();
     }
 
@@ -1665,6 +1872,7 @@ final class LiveAgentSession {
         boolean noop;
         String openedPackage = "";
         String openedLabel = "";
+        long elapsedMs;
     }
 
     private void runActionTask(ActionTask task) {
@@ -1684,6 +1892,7 @@ final class LiveAgentSession {
 
     private ActionResult performAction(ActionTask task) {
         LiveDsl.Action action = task.action;
+        long actionStartedAt = SystemClock.uptimeMillis();
         ActionResult result = new ActionResult();
         if (!active || task.gen != turnGen) {
             result.canceled = true;
@@ -1817,7 +2026,7 @@ final class LiveAgentSession {
                             : "点击失败";
                 }
                 result.ok = ok;
-                settleMs = 320L;
+                settleMs = 380L;
                 break;
             }
             case LiveDsl.LONG_PRESS: {
@@ -1831,7 +2040,7 @@ final class LiveAgentSession {
                     result.summary = ok ? "已长按 " + action.x + "," + action.y : "长按失败";
                 }
                 result.ok = ok;
-                settleMs = 360L;
+                settleMs = 380L;
                 break;
             }
             case LiveDsl.TYPE: {
@@ -1901,7 +2110,7 @@ final class LiveAgentSession {
                     result.openedLabel = outcome.label == null ? "" : outcome.label;
                     result.summary = "已打开 " + outcome.label;
                     if (screen != null) screen.invalidateFence();
-                    settleMs = 520L;
+                    settleMs = 900L;
                 }
                 break;
             }
@@ -1911,11 +2120,59 @@ final class LiveAgentSession {
                 break;
         }
         result.detail = "{\"ok\":" + result.ok + ",\"summary\":\"" + escape(result.summary) + "\"}";
-        sleepInterruptible(settleMs, task.gen);
+        settleAfterAction(settleMs, task.gen,
+                LiveDsl.OPEN.equals(action.kind) && result.ok ? result.openedPackage : null);
+        result.elapsedMs = SystemClock.uptimeMillis() - actionStartedAt;
         return result;
         } finally {
             LiveHudOverlay.setGesturePassThrough(false);
         }
+    }
+
+    /**
+     * Event-driven replacement for fixed post-action sleeps: leave a short
+     * minimum gap, then proceed as soon as accessibility UI events have been
+     * quiet for ~110ms (or the max budget is reached). For `open`, first wait
+     * for the target package to actually take the foreground.
+     */
+    private void settleAfterAction(long maxMs, int gen, @Nullable String expectedPackage) {
+        CreamAccessibilityService svc = CreamAccessibilityService.get();
+        long start = SystemClock.uptimeMillis();
+        long baselineEvent = svc == null ? 0L : svc.lastUiEventAt();
+        boolean expectPackage = expectedPackage != null && !expectedPackage.isEmpty();
+        boolean reached = !expectPackage;
+        long reachedAt = 0L;
+        sleepInterruptible(55L, gen);
+        int poll = 0;
+        while (active && gen == turnGen) {
+            long now = SystemClock.uptimeMillis();
+            long lastEvent = svc == null ? baselineEvent : Math.max(baselineEvent, svc.lastUiEventAt());
+            if (!reached && svc != null && (poll++ & 1) == 0) {
+                try {
+                    String current = svc.callOnMain(svc::activePackage, 900);
+                    if (expectedPackage.equals(current)) {
+                        reached = true;
+                        reachedAt = now;
+                        lastEvent = now;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (reached) {
+                long anchor = Math.max(Math.max(lastEvent, start), reachedAt);
+                if (now - anchor >= 110L && now - start >= 140L) break;
+            }
+            if (now - start >= maxMs) break;
+            sleepInterruptible(24L, gen);
+        }
+        if (nowElapsed(start) >= 250L) {
+            Log.i(TAG, "settle gen=" + gen + " maxMs=" + maxMs
+                    + " elapsedMs=" + nowElapsed(start) + " reached=" + reached);
+        }
+    }
+
+    private static long nowElapsed(long start) {
+        return SystemClock.uptimeMillis() - start;
     }
 
     private static final class ApprovalDecision {
@@ -1983,6 +2240,8 @@ final class LiveAgentSession {
         turnDone = true;
         turnDraining = false;
         pendingTasks = 0;
+        pendingContextGen = -1;
+        main.removeCallbacks(contextRetryRunnable);
         approvalPending = false;
         approvalText = "";
         resolveApprovalInternal(false);
@@ -1998,6 +2257,7 @@ final class LiveAgentSession {
         lastProactiveSig = stableSig;
         stableSig = "";
         uiState = screenInteractive && !ownUiForeground ? UI_LISTENING : UI_PAUSED;
+        updateCapturePolicy();
         if (notify && hadSomething) {
             notifyState();
         }
@@ -2012,7 +2272,8 @@ final class LiveAgentSession {
         }
         pendingTasks = Math.max(0, pendingTasks - 1);
         LiveDsl.Action action = task.action;
-        Log.i(TAG, "action " + action.raw + " -> ok=" + result.ok + " " + result.summary);
+        Log.i(TAG, "action " + action.raw + " -> ok=" + result.ok + " " + result.summary
+                + " elapsedMs=" + result.elapsedMs);
         // Mirror every attempted screen action into history.
         remember("动作: " + action.targetSummary() + " → " + result.summary);
         turnResultLines.add(action.targetSummary() + " → " + result.summary);
@@ -2060,6 +2321,9 @@ final class LiveAgentSession {
                 }
                 lastPackageChangeAt = System.currentTimeMillis();
                 LiveAnnotationOverlay.clear();
+                stableSince = 0L;
+                lastProactiveEventRevision = -1;
+                lastProactiveEventAt = -1;
             }
             if (uiState == UI_APPROVAL) uiState = UI_ACTING;
             uiState = UI_ACTING;
@@ -2109,6 +2373,24 @@ final class LiveAgentSession {
         if (!partialText.isEmpty()) return;
         CreamAccessibilityService service = CreamAccessibilityService.get();
         if (service == null) return;
+        // Event-driven idle detection: while the screen mutates we never walk the
+        // accessibility tree; only after the UI has been quiet for PROACTIVE_STABLE_MS
+        // do we take one snapshot to decide whether an advisory pass is useful.
+        long uiSeq = service.uiEventSeq();
+        long eventAt = service.lastUiEventAt();
+        if (uiSeq != lastProactiveEventRevision) {
+            lastProactiveEventRevision = uiSeq;
+            lastProactiveEventAt = eventAt;
+            stableSig = "";
+            stableSince = SystemClock.uptimeMillis();
+            return;
+        }
+        long nowUptime = SystemClock.uptimeMillis();
+        if (stableSince == 0L) {
+            stableSince = nowUptime;
+            return;
+        }
+        if (nowUptime - stableSince < PROACTIVE_STABLE_MS) return;
         long now = System.currentTimeMillis();
         if (now - lastProactiveAt < PROACTIVE_COOLDOWN_MS) return;
         if (now - lastTurnEndAt < USER_SETTLE_MS) return;
@@ -2120,27 +2402,32 @@ final class LiveAgentSession {
         }
         if (snapshot == null || snapshot.hidden) {
             stableSig = "";
+            stableSince = nowUptime;
             return;
         }
         String pkg = snapshot.packageName == null ? "" : snapshot.packageName;
         if (pkg.isEmpty() || pkg.equals(app.getPackageName()) || "com.android.systemui".equals(pkg)
                 || "android".equals(pkg)) {
             stableSig = "";
+            stableSince = nowUptime;
             return;
         }
         if (LiveSafety.isSensitivePackage(pkg)) {
             stableSig = "";
             lastProactiveSig = "sensitive:" + pkg + ":" + snapshot.outlineHash;
+            stableSince = nowUptime;
             return;
         }
         String sig = pkg + "|" + snapshot.outlineHash;
-        if (!sig.equals(stableSig)) {
+        if (sig.equals(lastProactiveSig)) {
+            // Already advised on this exact screen; wait another quiet window
+            // before looking again instead of peeking every tick.
             stableSig = sig;
-            stableSince = now;
+            stableSince = nowUptime;
             return;
         }
-        if (now - stableSince < PROACTIVE_STABLE_MS) return;
-        if (sig.equals(lastProactiveSig)) return;
+        stableSig = sig;
+        lastProactiveSig = sig;
         // Trigger an advisory-only companion pass.
         startModelTurn(true, false, "");
     }
@@ -2255,6 +2542,12 @@ final class LiveAgentSession {
     void onScreenFrame(LiveScreenSource.Frame frame, boolean first) {
         main.post(() -> {
             if (!active || frame == null) return;
+            if (pendingContextGen == turnGen && turnActive && contextInFlightGen != turnGen) {
+                int gen = pendingContextGen;
+                int retry = pendingContextRetry;
+                main.removeCallbacks(contextRetryRunnable);
+                sendTurnContext(gen, retry);
+            }
             long wall = System.currentTimeMillis();
             if (first) {
                 LiveAnnotationOverlay.setVisible(annotationsEnabled && !ownUiForeground && screenInteractive);
@@ -2344,8 +2637,8 @@ final class LiveAgentSession {
             + "\n"
             + "【规则】\n"
             + "1. 所有坐标与无障碍节点坐标都是 0–1000 归一化坐标，左上角为原点。eid（如 e12）只对本次提供的无障碍树有效。\n"
-            + "2. 默认是「直接操控 + 随时陪伴注释」。操控时直接用 circle/highlight/arrow/label 标出关键位置（通常 1–2 个，不要刷屏），再给动作。默认不要输出「我先看看 / 好，往下滑」这类过程旁白或内心思考：中间步骤只保留标注和动作，一轮任务结束时用一句简短的 say 汇总结果再 done；只有需要提醒风险、向用户提问或知识讲解时才用 say。\n"
-            + "3. 每轮通常只做一个主要动作。动作完成后系统会把刷新后的画面和结果发给你继续；完成时输出 done（可带一句简短结果）。不要一口气输出整段长计划。\n"
+            + "2. 默认是「直接操控 + 随时陪伴注释」。操控时直接用 circle/highlight/arrow/label 标出关键位置（通常 1–2 个，不要刷屏），尽量带上控件文字作标签（如 circle 280 420 70 设置），系统会把标注绑定到对应控件并在滚动/拖动时跟随它；如果控件消失标注也会一起消失。再给动作。默认不要输出「我先看看 / 好，往下滑」这类过程旁白或内心思考：中间步骤只保留标注和动作，一轮任务结束时用一句简短的 say 汇总结果再 done；只有需要提醒风险、向用户提问或知识讲解时才用 say。\n"
+            + "3. 同一界面内的连续低风险动作可以一次输出最多 3 条控制命令（例如 tap e12 聚焦输入框 → type e12 内容 | submit，或 type e12 内容 → enter），系统会按顺序执行后再把刷新后的画面和结果发给你继续。open、页面跳转、滚动后内容变化、需要确认的动作仍然只做一步，等新画面再继续。完成时输出 done（可带一句简短结果），不要一口气输出整段长计划。\n"
             + "4. 优先用 eid 操作（tap e12、type e12、scroll down e10）；只有元素树不可靠、游戏/画布或没有合适 eid 时才用坐标。\n"
             + "5. 讲解模式（guide）和【主动观察】只允许 say、标注、ask、done/silent，禁止任何控制命令。\n"
             + "6. 银行、支付、密码管理器等敏感界面只讲解和标注，绝不操控。发送消息、付款、删除、卸载、发布、授权等不可逆动作会由系统弹出确认，不要试图绕过或重复刷命令。\n"
