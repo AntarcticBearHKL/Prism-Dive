@@ -72,7 +72,8 @@ public final class ProviderSettingsActivity extends Activity {
         ProviderStore.init(getApplicationContext());
         final String mode = ProviderStore.normalizeMode(
                 getIntent() == null ? null : getIntent().getStringExtra(EXTRA_MODE));
-        setTitle(ProviderStore.MODE_AR.equals(mode) ? "AR Provider" : "LLM Provider");
+        setTitle(ProviderStore.MODE_AR.equals(mode) ? "AR Provider"
+                : (ProviderStore.MODE_LIVE.equals(mode) ? "Live Provider" : "LLM Provider"));
         int pageBg = PAGE_BG_LIGHT;
         getWindow().setBackgroundDrawable(new ColorDrawable(pageBg));
 

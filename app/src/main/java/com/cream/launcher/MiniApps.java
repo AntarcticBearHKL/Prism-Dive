@@ -527,9 +527,10 @@ public final class MiniApps {
         return clean.length() <= max ? clean : clean.substring(0, max) + "…";
     }
 
-    /** SETTINGS: LLM Provider and AR Provider are configured separately. */
+    /** SETTINGS: LLM Provider, AR Provider and Live Provider are configured separately. */
     public static View createSettings(Activity activity, Runnable onBack,
-                                      Runnable openLlmProvider, Runnable openArProvider) {
+                                      Runnable openLlmProvider, Runnable openArProvider,
+                                      Runnable openLiveProvider) {
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(activity.getColor(R.color.cream));
@@ -577,6 +578,11 @@ public final class MiniApps {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1)));
         addSettingsEntry(activity, body, "AR Provider",
                 ProviderStore.summary(activity, ProviderStore.MODE_AR), openArProvider);
+        View dividerLive = line(activity);
+        body.addView(dividerLive, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1)));
+        addSettingsEntry(activity, body, "Live Provider",
+                ProviderStore.summary(activity, ProviderStore.MODE_LIVE), openLiveProvider);
         return root;
     }
 

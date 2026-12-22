@@ -1155,7 +1155,8 @@ public class MainActivity extends Activity implements LifecycleOwner {
     private void openSettingsPage() {
         openInternalPage(MiniApps.createSettings(this, this::closeInternalPage,
                 () -> ProviderSettingsActivity.open(this, ProviderStore.MODE_LLM),
-                () -> ProviderSettingsActivity.open(this, ProviderStore.MODE_AR)));
+                () -> ProviderSettingsActivity.open(this, ProviderStore.MODE_AR),
+                () -> ProviderSettingsActivity.open(this, ProviderStore.MODE_LIVE)));
     }
 
     private void openReportArchivePage() {

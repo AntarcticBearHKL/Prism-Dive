@@ -782,9 +782,9 @@ final class LiveHudOverlay {
             View modelView = root.findViewById(R.id.live_panel_model);
             if (modelView != null) modelView.setOnClickListener(v -> toggleModelPicker());
             View presetKimi = root.findViewById(R.id.live_model_preset_kimi);
-            if (presetKimi != null) presetKimi.setOnClickListener(v -> applyModel("kimi-k3.2-flash"));
+            if (presetKimi != null) presetKimi.setOnClickListener(v -> applyModel(presetAt(0)));
             View presetQwen = root.findViewById(R.id.live_model_preset_qwen);
-            if (presetQwen != null) presetQwen.setOnClickListener(v -> applyModel("qwen4-max"));
+            if (presetQwen != null) presetQwen.setOnClickListener(v -> applyModel(presetAt(1)));
             View saveModel = root.findViewById(R.id.live_model_custom_save);
             if (saveModel != null) saveModel.setOnClickListener(v -> applyCustomModel());
             EditText modelInput = root.findViewById(R.id.live_model_custom_input);
@@ -895,9 +895,17 @@ final class LiveHudOverlay {
         }
     }
 
+    private static String presetAt(int index) {
+        String[] presets = service == null
+                ? LiveAgentConfig.PRESET_MODEL_IDS
+                : LiveAgentConfig.presetModelIds(service);
+        if (presets == null || presets.length == 0) return "";
+        return presets[Math.max(0, Math.min(index, presets.length - 1))];
+    }
+
     private static boolean isPresetModel(String modelId) {
-        if (modelId == null) return false;
-        for (String preset : LiveAgentConfig.PRESET_MODEL_IDS) {
+        if (modelId == null || service == null) return false;
+        for (String preset : LiveAgentConfig.presetModelIds(service)) {
             if (preset.equals(modelId)) return true;
         }
         return false;
@@ -919,7 +927,10 @@ final class LiveHudOverlay {
             }
             TextView hint = panel.findViewById(R.id.live_model_picker_hint);
             if (hint != null) {
-                hint.setText("切换后下一轮生效；仅支持可接收图片的 OpenCode Go 模型");
+                LiveAgentConfig.Config cfg = LiveAgentConfig.resolve(service);
+                hint.setText(cfg.isGoogle()
+                        ? "切换后下一轮生效；模型来自 设置 → Live Provider（Google Gemini）"
+                        : "切换后下一轮生效；模型来自 设置 → Live Provider");
                 hint.setTextColor(service.getColor(R.color.muted));
             }
             refreshModelPickerState();
@@ -966,8 +977,15 @@ final class LiveHudOverlay {
         if (panel == null || service == null) return;
         LiveAgentSession session = LiveAgentSession.current();
         String current = session == null ? "" : session.currentModelId();
-        styleModelPreset(panel, R.id.live_model_preset_kimi, "kimi-k3.2-flash".equals(current));
-        styleModelPreset(panel, R.id.live_model_preset_qwen, "qwen4-max".equals(current));
+        String[] presets = LiveAgentConfig.presetModelIds(service);
+        String first = presets.length > 0 ? presets[0] : "";
+        String second = presets.length > 1 ? presets[1] : "";
+        TextView firstChip = panel.findViewById(R.id.live_model_preset_kimi);
+        if (firstChip != null && !first.isEmpty()) firstChip.setText(LiveAgentConfig.modelLabel(first));
+        TextView secondChip = panel.findViewById(R.id.live_model_preset_qwen);
+        if (secondChip != null && !second.isEmpty()) secondChip.setText(LiveAgentConfig.modelLabel(second));
+        styleModelPreset(panel, R.id.live_model_preset_kimi, !first.isEmpty() && first.equals(current));
+        styleModelPreset(panel, R.id.live_model_preset_qwen, !second.isEmpty() && second.equals(current));
     }
 
     private static void styleModelPreset(View root, int id, boolean on) {

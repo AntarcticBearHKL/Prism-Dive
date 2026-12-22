@@ -26,16 +26,14 @@ import okhttp3.WebSocketListener;
 import okio.BufferedSource;
 
 /**
- * Model-agnostic transport for OpenCode Go chat/vision models.
+ * Transport for the live agent's vision model turns.
  *
- * <p>Normal turns ride a persistent Responses WebSocket
- * ({@code wss://opencode.ai/inference/go/openai/v1/responses}), which streams
- * text deltas and supports an in-flight {@code response.interrupt}. When the
- * socket cannot connect, rejects the translated request, or drops before
- * producing text, the same turn transparently falls back to OpenCode Go's
- * Anthropic Messages-compatible path with thinking disabled for low latency.
- * Both transports deliver complete lines as soon
- * as a newline arrives, so the DSL executes while the model is still typing.</p>
+ * <p>When the Live Provider is Google AI Studio (Gemini), turns stream from
+ * {@code :streamGenerateContent?alt=sse} with the screen JPEG attached inline.
+ * Legacy OpenCode Go installs keep the persistent Responses WebSocket path with
+ * an Anthropic Messages-compatible HTTP fallback. All transports deliver
+ * complete lines as soon as a newline arrives, so the DSL executes while the
+ * model is still typing.</p>
  */
 final class LiveModelClient {
     private static final String TAG = "PrismLiveModel";
@@ -134,7 +132,7 @@ final class LiveModelClient {
 
     /** Opens the Responses WebSocket ahead of the first user turn to hide handshake latency. */
     void warmUp(LiveAgentConfig.Config cfg) {
-        if (cfg == null || !cfg.available()) return;
+        if (cfg == null || !cfg.available() || cfg.isGoogle()) return;
         runOnMain(() -> {
             if (closed) return;
             if (wsConnected || wsConnecting || wsRequestRejected
@@ -230,6 +228,10 @@ final class LiveModelClient {
         cancelTimer(queuedFlushRunnable);
         queuedFlushRunnable = null;
 
+        if (cfg.isGoogle()) {
+            startGoogleHttp(data);
+            return;
+        }
         if (data.thinking) {
             // The Messages path exposes reasoning blocks as thinking_delta SSE
             // events, so opted-in thinking turns go straight there. Default turns
@@ -692,6 +694,229 @@ final class LiveModelClient {
             } catch (Throwable ignored) {
             }
         }
+    }
+
+    // ------------------------------------------------------------------ Google Gemini (AI Studio) streaming
+
+    private void startGoogleHttp(CallData data) {
+        if (closed || data == null || data.callId != activeCallId || data != activeData) return;
+        cancelHttp();
+        wsActive = false;
+        wsQueued = false;
+        queuedData = null;
+        wsAwaitingTerminal = false;
+        cancelTimers();
+        transport = "Gemini";
+        lineBuffer.setLength(0);
+        startedAt = System.currentTimeMillis();
+        firstTokenAt = 0L;
+        wsGotDelta = false;
+        final LiveAgentConfig.Config cfg = config;
+        try {
+            httpExecutor.execute(() -> runGoogleHttp(cfg, data, 0, 0));
+        } catch (Throwable error) {
+            finishActiveOnMain(false, false, "无法启动请求线程", "Gemini");
+        }
+    }
+
+    private void runGoogleHttp(LiveAgentConfig.Config cfg, CallData data, int variant, int attempt) {
+        if (closed || data.callId != activeCallId || activeData != data) return;
+        try {
+            JSONObject body = buildGoogleBody(data, variant);
+            String base = cfg.baseURL == null ? "" : cfg.baseURL.trim().replaceAll("/+$", "");
+            if (base.isEmpty()) base = LiveAgentConfig.GOOGLE_BASE_URL;
+            String url = base + "/models/" + data.modelId + ":streamGenerateContent?alt=sse";
+            Request request = new Request.Builder()
+                    .url(url)
+                    .header("x-goog-api-key", cfg.apiKey)
+                    .header("User-Agent", "PRISM-DIVE/1.1 (Android; Gemini)")
+                    .header("Accept", "text/event-stream")
+                    .post(RequestBody.create(body.toString(), JSON))
+                    .build();
+            Call call = httpClient.newCall(request);
+            activeHttpCall = call;
+            try (Response response = call.execute()) {
+                if (!response.isSuccessful()) {
+                    String raw = "";
+                    ResponseBody errBody = response.body();
+                    if (errBody != null) raw = errBody.string();
+                    String message = parseErrorMessage(raw, response.code());
+                    boolean retryVariant = (response.code() == 400 || response.code() == 422) && variant < 2;
+                    if (retryVariant) {
+                        main.post(() -> {
+                            if (!closed && data.callId == activeCallId && activeData == data) {
+                                runGoogleHttp(cfg, data, variant + 1, 0);
+                            }
+                        });
+                        return;
+                    }
+                    if (attempt < 1 && (response.code() == 429 || response.code() >= 500)) {
+                        main.postDelayed(() -> {
+                            if (closed || data.callId != activeCallId || activeData != data) return;
+                            try {
+                                httpExecutor.execute(() -> runGoogleHttp(cfg, data, variant, attempt + 1));
+                            } catch (Throwable ignored) {
+                            }
+                        }, response.code() == 429 ? 1200L : 600L);
+                        return;
+                    }
+                    final String errorText = (response.code() == 401 || response.code() == 403)
+                            ? "Gemini 鉴权失败（" + response.code() + "）：" + message
+                            : "HTTP " + response.code() + " · " + message;
+                    main.post(() -> {
+                        if (closed || data.callId != activeCallId) return;
+                        finishActiveOnMain(false, false, errorText, "Gemini");
+                    });
+                    return;
+                }
+                ResponseBody responseBody = response.body();
+                if (responseBody == null) {
+                    main.post(() -> {
+                        if (closed || data.callId != activeCallId) return;
+                        finishActiveOnMain(false, false, "Gemini API 无响应体", "Gemini");
+                    });
+                    return;
+                }
+                BufferedSource source = responseBody.source();
+                boolean sawText = false;
+                boolean sawFinish = false;
+                String streamError = null;
+                String line;
+                while ((line = source.readUtf8Line()) != null) {
+                    String trimmedLine = line.trim();
+                    if (trimmedLine.isEmpty() || !trimmedLine.startsWith("data:")) continue;
+                    String json = trimmedLine.substring(5).trim();
+                    if (json.isEmpty() || "[DONE]".equals(json)) continue;
+                    JSONObject ev;
+                    try {
+                        ev = new JSONObject(json);
+                    } catch (Throwable ignored) {
+                        continue;
+                    }
+                    if (ev.has("error") && !ev.isNull("error")) {
+                        JSONObject err = ev.optJSONObject("error");
+                        streamError = err == null ? ev.optString("message", "Gemini 流返回错误")
+                                : err.optString("message", "Gemini 流返回错误");
+                        break;
+                    }
+                    JSONArray candidates = ev.optJSONArray("candidates");
+                    if (candidates == null || candidates.length() == 0) continue;
+                    JSONObject candidate = candidates.optJSONObject(0);
+                    if (candidate == null) continue;
+                    JSONObject content = candidate.optJSONObject("content");
+                    JSONArray parts = content == null ? null : content.optJSONArray("parts");
+                    if (parts != null) {
+                        for (int i = 0; i < parts.length(); i += 1) {
+                            JSONObject part = parts.optJSONObject(i);
+                            if (part == null) continue;
+                            String text = part.optString("text", "");
+                            if (text.isEmpty()) continue;
+                            if (part.optBoolean("thought", false)) {
+                                main.post(() -> {
+                                    if (!closed && data.callId == activeCallId && activeData == data) {
+                                        feedThought(data, text);
+                                    }
+                                });
+                            } else {
+                                sawText = true;
+                                main.post(() -> {
+                                    if (!closed && data.callId == activeCallId && activeData == data) {
+                                        feedText(data, text, "Gemini");
+                                    }
+                                });
+                            }
+                        }
+                    }
+                    String finish = candidate.optString("finishReason", "");
+                    if (!finish.isEmpty() && !"FINISH_REASON_UNSPECIFIED".equals(finish)) sawFinish = true;
+                }
+                final boolean sawTextFinal = sawText;
+                final boolean done = sawFinish || sawTextFinal;
+                final String errText = streamError;
+                main.post(() -> {
+                    if (closed || data.callId != activeCallId) return;
+                    if (errText != null && !sawTextFinal) {
+                        finishActiveOnMain(false, false, errText, "Gemini");
+                    } else {
+                        finishActiveOnMain(done, false, errText, "Gemini");
+                    }
+                });
+            } catch (IOException io) {
+                boolean cancelled = call.isCanceled();
+                if (!cancelled && attempt < 1 && !closed && data.callId == activeCallId) {
+                    main.postDelayed(() -> {
+                        if (closed || data.callId != activeCallId || activeData != data) return;
+                        try {
+                            httpExecutor.execute(() -> runGoogleHttp(cfg, data, variant, attempt + 1));
+                        } catch (Throwable ignored) {
+                        }
+                    }, 650L);
+                    return;
+                }
+                main.post(() -> {
+                    if (closed || data.callId != activeCallId) return;
+                    if (cancelled) {
+                        if (activeData == data) finishActiveOnMain(false, true, null, "Gemini");
+                    } else {
+                        finishActiveOnMain(false, false, "网络连接中断：" + clip(String.valueOf(io.getMessage()), 80), "Gemini");
+                    }
+                });
+            } finally {
+                if (activeHttpCall == call) activeHttpCall = null;
+            }
+        } catch (Throwable error) {
+            main.post(() -> {
+                if (closed || data.callId != activeCallId) return;
+                finishActiveOnMain(false, false, "请求失败：" + clip(String.valueOf(error.getMessage()), 80), "Gemini");
+            });
+        }
+    }
+
+    private JSONObject buildGoogleBody(CallData data, int variant) throws Exception {
+        JSONObject body = new JSONObject();
+        JSONObject system = new JSONObject();
+        system.put("parts", new JSONArray().put(new JSONObject().put("text", data.instructions)));
+        body.put("systemInstruction", system);
+
+        JSONArray parts = new JSONArray();
+        if (data.jpeg != null && data.jpeg.length > 0) {
+            JSONObject inline = new JSONObject();
+            inline.put("mimeType", "image/jpeg");
+            inline.put("data", Base64.encodeToString(data.jpeg, Base64.NO_WRAP));
+            parts.put(new JSONObject().put("inlineData", inline));
+        }
+        parts.put(new JSONObject().put("text", data.prompt));
+        JSONArray contents = new JSONArray();
+        contents.put(new JSONObject().put("role", "user").put("parts", parts));
+        body.put("contents", contents);
+
+        JSONObject gen = new JSONObject();
+        gen.put("maxOutputTokens", Math.max(32, Math.min(4096, data.maxTokens)));
+        JSONObject thinking = new JSONObject();
+        if (data.thinking) {
+            if (variant == 0) {
+                thinking.put("thinkingLevel", "medium");
+                thinking.put("includeThoughts", true);
+                gen.put("thinkingConfig", thinking);
+            } else if (variant == 1) {
+                thinking.put("thinkingLevel", "low");
+                thinking.put("includeThoughts", true);
+                gen.put("thinkingConfig", thinking);
+            }
+            // variant 2 omits thinkingConfig.
+        } else {
+            if (variant == 0) {
+                // Fastest interactive path: no reasoning tokens before the DSL line.
+                thinking.put("thinkingBudget", 0);
+                gen.put("thinkingConfig", thinking);
+            } else if (variant == 1) {
+                thinking.put("thinkingLevel", "low");
+                gen.put("thinkingConfig", thinking);
+            }
+            // variant 2 omits thinkingConfig.
+        }
+        body.put("generationConfig", gen);
+        return body;
     }
 
     // ------------------------------------------------------------------ HTTP Anthropic fallback

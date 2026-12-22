@@ -612,8 +612,8 @@ html, body { background: var(--bg-canvas); -webkit-text-size-adjust: 100%; }
       models: [ M('claude-sonnet-4-6', 'Claude Sonnet 4.6', '1M', '128k', ['tools', 'vision', 'reasoning'], 3.00, 15.00, { reasoning: 'low / medium / high / max' }), M('claude-haiku-4-5', 'Claude Haiku 4.5', '200k', '64k', ['tools', 'vision', 'reasoning'], 1.00, 5.00, { reasoning: '预算控制' }) ] },
     { id: 'openrouter', name: 'OpenRouter', initials: 'OR', color: '#64748b', group: 'popular', protocol: 'openai-chat', baseUrl: 'https://openrouter.ai/api/v1', env: 'OPENROUTER_API_KEY', desc: '聚合 300+ 模型',
       models: [ M('anthropic/claude-sonnet-4.5', 'Claude Sonnet 4.5', '1M', '64k', ['tools', 'vision', 'reasoning'], 3.00, 15.00, { reasoning: '预算控制' }), M('openai/gpt-5.1', 'GPT-5.1', '400k', '128k', ['tools', 'vision', 'reasoning'], 1.25, 10.00, { reasoning: 'none / low / medium / high' }), M('google/gemini-3.5-flash', 'Gemini 3.5 Flash', '1M', '64k', ['tools', 'vision', 'reasoning'], 1.50, 9.00, { reasoning: 'minimal / low / medium / high' }), M('qwen/qwen3.8-max-0902', 'Qwen3.8 Max', '1M', '128k', ['tools', 'vision', 'reasoning'], 2.00, 6.00, { reasoning: 'minimal / low / medium / high / xhigh' }) ] },
-    { id: 'google', name: 'Google', initials: 'GO', color: '#4285f4', group: 'popular', protocol: 'google-generative', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', env: 'GEMINI_API_KEY', desc: 'Gemini 系列 · 原生多模态',
-      models: [ M('gemini-3.5-flash', 'Gemini 3.5 Flash', '1M', '64k', ['tools', 'vision', 'reasoning'], 1.50, 9.00, { reasoning: 'minimal / low / medium / high' }), M('gemini-4-hydrogen', 'Gemini 4 Hydrogen', '1M', '64k', ['tools', 'vision', 'reasoning'], 1.50, 7.50, { reasoning: 'low / medium / high / xhigh' }) ] },
+    { id: 'google', name: 'Google', initials: 'GO', color: '#4285f4', group: 'popular', protocol: 'google-generative', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', env: 'GEMINI_API_KEY', desc: 'Gemini 系列 · 原生多模态（Google AI Studio）',
+      models: [ M('gemini-4-hydrogen', 'Gemini 4 Hydrogen', '1M', '64k', ['tools', 'vision', 'reasoning'], 1.50, 7.50, { reasoning: 'low / medium / high / xhigh' }), M('gemini-4-neon', 'Gemini 4 Neon', '1M', '64k', ['tools', 'vision', 'reasoning'], 3.00, 15.00, { reasoning: 'low / medium / high / xhigh' }), M('gemini-4-carbon', 'Gemini 4 Carbon', '1M', '64k', ['tools', 'vision', 'reasoning'], 4.00, 20.00, { reasoning: 'low / medium / high / xhigh' }), M('gemini-3.5-flash', 'Gemini 3.5 Flash', '1M', '64k', ['tools', 'vision', 'reasoning'], 1.50, 9.00, { reasoning: 'minimal / low / medium / high' }) ] },
     { id: 'moonshotai', name: 'Moonshot AI', initials: 'MS', color: '#5a54e8', group: 'china', protocol: 'openai-chat', baseUrl: 'https://api.moonshot.ai/v1', env: 'MOONSHOT_API_KEY', desc: 'Kimi 系列',
       models: [ M('kimi-k2.6', 'Kimi K2.6', '256k', '256k', ['tools', 'vision', 'reasoning'], 0.95, 4.00, { reasoning: '可开关' }), M('kimi-k3', 'Kimi K3', '1M', '1M', ['tools', 'vision', 'reasoning'], 3.00, 15.00, { reasoning: 'low / high / max' }) ] },
     { id: 'zai', name: 'Z.AI', initials: 'ZA', color: '#3859ff', group: 'china', protocol: 'openai-chat', baseUrl: 'https://api.z.ai/api/paas/v4', env: 'ZAI_API_KEY', desc: 'GLM 系列 · 智谱',
@@ -1712,8 +1712,12 @@ html, body { background: var(--bg-canvas); -webkit-text-size-adjust: 100%; }
   // .secrets/hkl.secret.json (or HKL_API_KEY env). Never present in source files.
   const injectedLocalConfig = (typeof window !== 'undefined' && window.__LOCAL_CONFIG__) ? window.__LOCAL_CONFIG__ : null;
   const initialHklKey = injectedLocalConfig && typeof injectedLocalConfig.hklApiKey === 'string' ? injectedLocalConfig.hklApiKey.trim() : '';
-  const __appMode = (typeof window !== 'undefined' && window.__APP_MODE__ === 'ar') ? 'ar' : 'llm';
+  const __appMode = (typeof window !== 'undefined' && window.__APP_MODE__ === 'ar') ? 'ar'
+    : ((typeof window !== 'undefined' && window.__APP_MODE__ === 'live') ? 'live' : 'llm');
   const __isArMode = __appMode === 'ar';
+  const __isLiveMode = __appMode === 'live';
+  const __modeTitle = __isLiveMode ? 'Live Provider' : (__isArMode ? 'AR Provider' : 'LLM Provider');
+  const __modeSubtitle = __isLiveMode ? '（实时悬浮窗）' : (__isArMode ? '（语音识别 · 需支持音频输入）' : '（模型提供商）');
   const state = {
     theme: 'light',
     device: 'desktop',
@@ -1722,11 +1726,17 @@ html, body { background: var(--bg-canvas); -webkit-text-size-adjust: 100%; }
     selectedTab: 'models',
     modelQuery: '',
     modelLimit: 8,
-    providers: [
-      makeProvider('hkl', 'hkl', 'HKL', initialHklKey
+    providers: (() => {
+      if (__isLiveMode) {
+        const ps = presetById('google') || PRESETS[0];
+        return [makeProvider(ps.id, ps.id, ps.name, {
+          status: 'needs_key', keyMasked: '', keySource: 'none', latency: null, lastTest: '尚未测试'
+        })];
+      }
+      return [makeProvider('hkl', 'hkl', 'HKL', initialHklKey
         ? { status: 'ready', keyMasked: maskKey(initialHklKey), keySource: 'stored', secret: initialHklKey, latency: null, lastTest: '尚未测试' }
-        : { status: 'needs_key', keyMasked: '', keySource: 'none', latency: null, lastTest: '尚未测试' })
-    ],
+        : { status: 'needs_key', keyMasked: '', keySource: 'none', latency: null, lastTest: '尚未测试' })];
+    })(),
     editingKeyFor: null,
     confirmDelete: null,
     add: {
@@ -1739,7 +1749,7 @@ html, body { background: var(--bg-canvas); -webkit-text-size-adjust: 100%; }
     debugModelId: 'deepseek-v4.1-flash',
     debugBase: '',
     debugKey: '',
-    debugOpts: { stream: true, tools: true, vision: false, audio: __isArMode },
+    debugOpts: { stream: true, tools: true, vision: __isLiveMode, audio: __isArMode },
     debugReal: true,
     debugSteps: [],
     debugLogs: [],
@@ -2022,7 +2032,7 @@ html, body { background: var(--bg-canvas); -webkit-text-size-adjust: 100%; }
     }
     page.innerHTML =
       '<header class="page-head">' +
-        '<div class="page-title"><h1>' + (__isArMode ? 'AR Provider' : 'LLM Provider') + '</h1><span class="page-title-cn">' + (__isArMode ? '（语音识别 · 需支持音频输入）' : '（模型提供商）') + '</span></div>' +
+        '<div class="page-title"><h1>' + esc(__modeTitle) + '</h1><span class="page-title-cn">' + esc(__modeSubtitle) + '</span></div>' +
         '<div class="page-head-actions"><button type="button" class="btn sm" data-action="open-add">' + icon('plus', 13) + ' 添加提供商</button></div>' +
       '</header>' +
       '<div class="provider-list">' + listHtml + '</div>';
@@ -2630,7 +2640,7 @@ html, body { background: var(--bg-canvas); -webkit-text-size-adjust: 100%; }
     try {
       report = await runDirectTest({
         p: pForTest, m: mForTest, apiKey: noKey ? false : (key || ''), baseURL: baseOverride,
-        options: { stream: false, tools: false, vision: false, audio: __isArMode }, timeoutSec: 75,
+        options: { stream: false, tools: false, vision: __isLiveMode, audio: __isArMode }, timeoutSec: 75,
         onProgress: (phase, step) => {
           if (!state.add.open || token !== addRunToken) return;
           if (phase === 'start') {
@@ -3060,7 +3070,7 @@ html, body { background: var(--bg-canvas); -webkit-text-size-adjust: 100%; }
     const dm = enabledModels(p);
     state.debugModelId = ((dm[0] || p.models[0] || {}).id || '');
     state.debugBase = p.baseUrl || ''; state.debugKey = ''; state.debugReal = true;
-    state.debugOpts = { stream: true, tools: true, vision: false, audio: __isArMode };
+    state.debugOpts = { stream: true, tools: true, vision: __isLiveMode, audio: __isArMode };
     state.debugTab = tab === 'test' || tab === 'chat' ? tab : (autoRun ? 'test' : 'chat');
     resetDebugRun();
     renderDebugLayer(); openLayer('debugLayer'); syncChrome();

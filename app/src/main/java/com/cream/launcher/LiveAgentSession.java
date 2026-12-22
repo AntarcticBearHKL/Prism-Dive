@@ -319,8 +319,8 @@ final class LiveAgentSession {
         mirror.beginLiveMirror("");
         mirror.appendLiveCompanion(companionText);
         if (!config.hasKey()) {
-            errorText = "未找到 OpenCode Go API Key。点「填写 Key」粘贴 Key，即可接入 OpenCode Go。";
-            statusDetail = "等待填写 OpenCode Go Key";
+            errorText = keyMissingMessage();
+            statusDetail = keyMissingLabel();
             uiState = UI_ERROR;
         } else if (!config.hasModel()) {
             errorText = noModelMessage();
@@ -402,7 +402,7 @@ final class LiveAgentSession {
                 statusDetail = "已切换模型 · " + fresh.modelLabel + " · 听你说";
                 companionText = "已切换到 " + fresh.modelLabel + "。";
             } else if (becameAvailable) {
-                statusDetail = fresh.modelLabel + " 已接入 OpenCode Go · 听你说";
+                statusDetail = fresh.modelLabel + " 已接入 " + fresh.providerLabel + " · 听你说";
                 companionText = "已接上 " + fresh.modelLabel + "，准备好了。";
             } else {
                 statusDetail = "Key 已更新 · " + fresh.modelLabel + " 就绪";
@@ -425,7 +425,7 @@ final class LiveAgentSession {
             notifyState();
         } else if (!newAvailable) {
             errorText = !fresh.hasKey() ? keyMissingMessage() : noModelMessage();
-            statusDetail = !fresh.hasKey() ? "等待填写 OpenCode Go Key" : "等待选择实时模型";
+            statusDetail = !fresh.hasKey() ? keyMissingLabel() : "等待选择实时模型";
             uiState = UI_ERROR;
             notifyState();
         } else {
@@ -433,12 +433,16 @@ final class LiveAgentSession {
         }
     }
 
+    private static String keyMissingLabel() {
+        return "等待填写 Live Provider Key";
+    }
+
     private static String keyMissingMessage() {
-        return "未找到 OpenCode Go API Key。点「填写 Key」粘贴 Key，即可接入 OpenCode Go。";
+        return "Live Provider 未配置 API Key。请在 设置 → Live Provider 中填写 Gemini API Key，或点「填写 Key」粘贴。";
     }
 
     private static String noModelMessage() {
-        return "未选择实时模型。点 HUD 的模型名称选择 Kimi K3.2 Flash / Qwen4 Max，或输入其他 OpenCode Go 模型 ID。";
+        return "未选择实时模型。点 HUD 的模型名称选择 Gemini 模型，或在 设置 → Live Provider 中配置支持图片输入的模型。";
     }
 
     void onServiceDestroyed() {
@@ -563,7 +567,7 @@ final class LiveAgentSession {
     }
 
     String modelLine() {
-        return config == null ? "未选择模型 · OpenCode Go" : config.displayName();
+        return config == null ? "未选择模型 · Live Provider" : config.displayName();
     }
 
     String currentModelId() {
@@ -575,7 +579,7 @@ final class LiveAgentSession {
     }
 
     private String modelDisplayName() {
-        return config != null && config.hasModel() ? config.displayName() : "OpenCode Go 模型";
+        return config != null && config.hasModel() ? config.displayName() : "实时模型";
     }
 
     int getMode() {
@@ -1040,8 +1044,8 @@ final class LiveAgentSession {
             userText = text;
             if (!config.hasKey()) {
                 errorText = keyMissingMessage();
-                statusDetail = "等待填写 OpenCode Go Key";
-                companionText = "先点「填写 Key」接入 OpenCode Go，我马上就能开始。";
+                statusDetail = keyMissingLabel();
+                companionText = "先点「填写 Key」接入 Live Provider，我马上就能开始。";
             } else {
                 errorText = noModelMessage();
                 statusDetail = "等待选择实时模型";
@@ -1200,7 +1204,7 @@ final class LiveAgentSession {
         if (!config.available()) {
             uiState = UI_ERROR;
             errorText = !config.hasKey() ? keyMissingMessage() : noModelMessage();
-            statusDetail = !config.hasKey() ? "等待填写 OpenCode Go Key" : "等待选择实时模型";
+            statusDetail = !config.hasKey() ? keyMissingLabel() : "等待选择实时模型";
             notifyState();
             return;
         }
@@ -2680,9 +2684,11 @@ final class LiveAgentSession {
     // ------------------------------------------------------------------ system instruction
 
     private String buildLiveInstructions() {
+        String provider = config == null || config.providerLabel == null || config.providerLabel.isEmpty()
+                ? "Live Provider" : config.providerLabel;
         String model = config == null || !config.hasModel()
-                ? "OpenCode Go 模型" : (config.modelLabel + "（" + config.modelId + "）");
-        return "你是「棱跃」（PRISM DIVE），运行在 Android 手机上的实时屏幕伙伴，当前接入 OpenCode Go 的 "
+                ? "实时视觉模型" : (config.modelLabel + "（" + config.modelId + "）");
+        return "你是「棱跃」（PRISM DIVE），运行在 Android 手机上的实时屏幕伙伴，当前接入 " + provider + " 的 "
                 + model + "。\n" + LIVE_INSTRUCTIONS_BODY;
     }
 

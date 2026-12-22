@@ -112,7 +112,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:fontFamily="@font/alibaba_puhuiti_bold"
-            android:text="选择实时模型（OpenCode Go）"
+            android:text="选择实时模型（Live Provider）"
             android:textColor="@color/ink_soft"
             android:textSize="13sp" />
 
@@ -134,7 +134,7 @@
                 android:paddingEnd="14dp"
                 android:paddingBottom="8dp"
                 android:singleLine="true"
-                android:text="Kimi K3.2 Flash"
+                android:text="Gemini 4 Hydrogen"
                 android:textColor="@color/ink_soft"
                 android:textSize="13sp" />
 
@@ -151,7 +151,7 @@
                 android:paddingEnd="14dp"
                 android:paddingBottom="8dp"
                 android:singleLine="true"
-                android:text="Qwen4 Max"
+                android:text="Gemini 3.5 Flash"
                 android:textColor="@color/ink_soft"
                 android:textSize="13sp" />
         </LinearLayout>
@@ -170,7 +170,7 @@
                 android:layout_weight="1"
                 android:background="@drawable/live_input_bg"
                 android:fontFamily="@font/alibaba_puhuiti"
-                android:hint="其他模型 ID（如 kimi-k3.2-flash）"
+                android:hint="其他模型 ID（如 gemini-4-neon）"
                 android:imeOptions="actionDone"
                 android:importantForAutofill="no"
                 android:inputType="text"
@@ -206,7 +206,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:fontFamily="@font/alibaba_puhuiti"
-            android:text="切换后下一轮生效；仅支持可接收图片的 OpenCode Go 模型"
+            android:text="切换后下一轮生效；模型来自 设置 → Live Provider"
             android:textColor="@color/muted"
             android:textSize="11sp" />
     </LinearLayout>

@@ -7,17 +7,20 @@ import org.json.JSONObject;
 
 /**
  * Persistent provider/model configuration shared by the embedded provider settings
- * page and the LLM calls in the app. Two independent configurations are kept:
- * LLM Provider (chat / tools / vision / reasoning) and AR Provider (audio input
- * transcription for the home voice mic). The web settings page posts its state
+ * page and the model calls in the app. Three independent configurations are kept:
+ * LLM Provider (normal chat / tools / vision / reasoning), AR Provider (audio input
+ * transcription for the home voice mic) and Live Provider (PRISM DIVE's real-time
+ * floating agent, e.g. Google Gemini). The web settings page posts its state
  * JSON to the local provider server which stores it under the matching mode.
  */
 final class ProviderStore {
     static final String MODE_LLM = "llm";
     static final String MODE_AR = "ar";
+    static final String MODE_LIVE = "live";
     private static final String PREFS = "bibiagent_provider_v1";
     private static final String KEY_STATE = "state_json";
     private static final String KEY_STATE_AR = "ar_state_json";
+    private static final String KEY_STATE_LIVE = "live_state_json";
     private static final String DEFAULT_MODEL = "deepseek-v4.1-flash";
     private static final String OPENCODE_GO_URL = "https://opencode.ai/zen/go/v1/chat/completions";
     static volatile Context appContext;
@@ -59,11 +62,17 @@ final class ProviderStore {
     }
 
     static String normalizeMode(String mode) {
-        return MODE_AR.equalsIgnoreCase(mode == null ? "" : mode.trim()) ? MODE_AR : MODE_LLM;
+        String value = mode == null ? "" : mode.trim();
+        if (MODE_AR.equalsIgnoreCase(value)) return MODE_AR;
+        if (MODE_LIVE.equalsIgnoreCase(value)) return MODE_LIVE;
+        return MODE_LLM;
     }
 
     private static String stateKey(String mode) {
-        return MODE_AR.equals(normalizeMode(mode)) ? KEY_STATE_AR : KEY_STATE;
+        String normalized = normalizeMode(mode);
+        if (MODE_AR.equals(normalized)) return KEY_STATE_AR;
+        if (MODE_LIVE.equals(normalized)) return KEY_STATE_LIVE;
+        return KEY_STATE;
     }
 
     static void init(Context context) {
@@ -126,9 +135,9 @@ final class ProviderStore {
 
     static JSONObject legacyAi(Context context, String mode) {
         if (context == null) return null;
-        // AR Provider is configured separately; only the LLM configuration inherits
-        // Cream Launcher's existing chat key as its legacy starting point.
-        if (MODE_AR.equals(normalizeMode(mode))) return null;
+        // AR and Live Providers are configured separately; only the LLM configuration
+        // inherits Cream Launcher's existing chat key as its legacy starting point.
+        if (!MODE_LLM.equals(normalizeMode(mode))) return null;
         // Cream Launcher's existing agent key lives in the shared app preferences.
         SharedPreferences prefs = context.getSharedPreferences("cream_launcher", 0);
         String key = prefs.getString("agent_api_key", "");
@@ -405,5 +414,161 @@ final class ProviderStore {
         Config config = active(context);
         if (config == null) return "";
         return config.providerName == null || config.providerName.isEmpty() ? config.providerId : config.providerName;
+    }
+
+    // ------------------------------------------------------------ live provider helpers
+
+    static String maskKey(String key) {
+        String value = key == null ? "" : key.trim();
+        if (value.isEmpty()) return "";
+        if (value.length() <= 8) return "••••";
+        return value.substring(0, 4) + "…" + value.substring(value.length() - 4);
+    }
+
+    /** Replaces the active provider's stored key for the given mode (e.g. from the Live key dialog). */
+    static boolean updateActiveKey(Context context, String mode, String key) {
+        if (context == null) return false;
+        init(context);
+        String value = key == null ? "" : key.trim();
+        if (value.isEmpty()) return false;
+        JSONObject state = loadStateInternal(context, mode);
+        if (state == null) return false;
+        JSONArray providers = state.optJSONArray("providers");
+        if (providers == null) return false;
+        JSONObject target = null;
+        for (int i = 0; i < providers.length(); i += 1) {
+            JSONObject p = providers.optJSONObject(i);
+            if (p != null && p.optBoolean("enabled", false)) {
+                target = p;
+                break;
+            }
+        }
+        if (target == null) return false;
+        try {
+            target.put("secret", value);
+            target.put("keyMasked", maskKey(value));
+            target.put("keySource", "stored");
+            target.put("status", "ready");
+            target.put("errorMessage", "");
+            saveState(context, mode, state.toString());
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Creates the default Live Provider state (Google Gemini / AI Studio) when none
+     * exists yet, or updates its active key when it does. Used by the Live key dialog
+     * so the floating live agent always reads its key from the Live Provider slot.
+     */
+    static boolean ensureDefaultLiveState(Context context, String key) {
+        if (context == null) return false;
+        init(context);
+        if (loadStateInternal(context, MODE_LIVE) != null) {
+            return updateActiveKey(context, MODE_LIVE, key);
+        }
+        try {
+            JSONObject state = defaultLiveState(key);
+            saveState(context, MODE_LIVE, state.toString());
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static JSONObject defaultLiveState(String key) throws Exception {
+        final String base = "https://generativelanguage.googleapis.com/v1beta";
+        JSONArray models = new JSONArray();
+        models.put(geminiModel("gemini-4-hydrogen", "Gemini 4 Hydrogen", "1M", "64k",
+            new String[]{"tools", "vision", "reasoning"}, 1.50, 7.50, 0.075,
+            "low / medium / high / xhigh", true, base));
+        models.put(geminiModel("gemini-4-neon", "Gemini 4 Neon", "1M", "64k",
+            new String[]{"tools", "vision", "reasoning"}, 3.00, 15.00, 0.15,
+            "low / medium / high / xhigh", false, base));
+        models.put(geminiModel("gemini-4-carbon", "Gemini 4 Carbon", "1M", "64k",
+            new String[]{"tools", "vision", "reasoning"}, 4.00, 20.00, 0.20,
+            "low / medium / high / xhigh", false, base));
+        models.put(geminiModel("gemini-3.5-flash", "Gemini 3.5 Flash", "1M", "64k",
+            new String[]{"tools", "vision", "reasoning"}, 1.50, 9.00, -1d,
+            "minimal / low / medium / high", false, base));
+
+        String value = key == null ? "" : key.trim();
+        JSONObject provider = new JSONObject();
+        provider.put("id", "google");
+        provider.put("presetId", "google");
+        provider.put("catalogId", "google");
+        provider.put("custom", false);
+        provider.put("name", "Google");
+        provider.put("initials", "GO");
+        provider.put("desc", "Gemini 系列 · 原生多模态（AI Studio）");
+        provider.put("protocol", "google-generative");
+        provider.put("protocols", new JSONArray().put("google-generative"));
+        provider.put("baseUrl", base);
+        provider.put("baseUrlDefault", base);
+        provider.put("baseUrlTemplate", base);
+        provider.put("baseUrlCustomized", false);
+        provider.put("status", value.isEmpty() ? "needs_key" : "ready");
+        provider.put("keyMasked", maskKey(value));
+        provider.put("keySource", value.isEmpty() ? "none" : "stored");
+        provider.put("secret", value);
+        provider.put("enabled", true);
+        provider.put("latency", JSONObject.NULL);
+        provider.put("lastTest", "尚未测试");
+        provider.put("errorMessage", "");
+        provider.put("local", false);
+        provider.put("authNone", false);
+        provider.put("optionalKey", false);
+        provider.put("models", models);
+        provider.put("env", new JSONArray().put("GEMINI_API_KEY"));
+        provider.put("envValues", new JSONObject());
+        provider.put("extraSettings", JSONObject.NULL);
+        provider.put("pkg", JSONObject.NULL);
+        provider.put("runtime", "native");
+        provider.put("discovery", JSONObject.NULL);
+        provider.put("keyHeader", JSONObject.NULL);
+        provider.put("placeholder", "");
+        provider.put("requiresBaseUrl", false);
+        provider.put("docsUrl", "https://ai.google.dev/gemini-api/docs");
+        provider.put("plugin", JSONObject.NULL);
+        provider.put("reasoningEffort", "");
+        provider.put("timeout", 300);
+        provider.put("retries", 3);
+        provider.put("_activeModelId", "gemini-4-hydrogen");
+
+        JSONObject state = new JSONObject();
+        state.put("v", 1);
+        state.put("theme", "light");
+        state.put("expandedProviderId", JSONObject.NULL);
+        state.put("selectedTab", "models");
+        state.put("providers", new JSONArray().put(provider));
+        return state;
+    }
+
+    private static JSONObject geminiModel(String id, String name, String ctx, String out,
+                                          String[] caps, double priceIn, double priceOut,
+                                          double cacheRead, String reasoning, boolean enabled,
+                                          String base) throws Exception {
+        JSONObject m = new JSONObject();
+        m.put("id", id);
+        m.put("name", name);
+        m.put("ctx", ctx);
+        m.put("out", out);
+        JSONArray capArray = new JSONArray();
+        for (String cap : caps) capArray.put(cap);
+        m.put("caps", capArray);
+        m.put("enabled", enabled);
+        m.put("priceIn", priceIn);
+        m.put("priceOut", priceOut);
+        if (cacheRead > 0) m.put("priceCacheRead", cacheRead);
+        m.put("reasoning", reasoning);
+        m.put("local", false);
+        m.put("api", "google-generative");
+        m.put("protocol", "google-generative");
+        m.put("baseUrl", base);
+        m.put("baseUrlTemplate", base);
+        m.put("runtime", "native");
+        m.put("deprecated", false);
+        return m;
     }
 }

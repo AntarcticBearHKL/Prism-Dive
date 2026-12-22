@@ -4,23 +4,21 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.text.TextUtils;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
 import java.util.Locale;
 
 /**
  * Resolves the real-time model runtime for PRISM DIVE live sessions.
  *
- * <p>The model is intentionally not tied to a single model id: it comes from
- * the explicit live preference, then from a configured OpenCode Go provider
- * (enabled/active model), then from the active OpenCode Go LLM provider. Any
- * model id exposed by OpenCode Go that accepts image input can be used through
- * the same Responses / Anthropic Messages transport.</p>
+ * <p>The floating live agent reads its own dedicated Live Provider slot
+ * ({@link ProviderStore#MODE_LIVE}), independent from the normal LLM Provider
+ * and the AR Provider. For example the Live Provider can be Google AI Studio
+ * (Gemini) while chat keeps using DeepSeek and voice transcription keeps using
+ * MiMo. The HUD model picker stores a compatible model override in
+ * {@link #PREF_MODEL}; custom model ids are accepted.</p>
  *
- * <p>API keys are reused from (in order) a dedicated live key, any configured
- * OpenCode Go provider entry, the legacy Cream/OpenCode key, or a matching
- * enabled provider.</p>
+ * <p>Installs that predate the Live Provider slot and still have a live key /
+ * OpenCode Go model in {@link #PREFS} keep working through the legacy
+ * OpenCode Go transport.</p>
  */
 final class LiveAgentConfig {
     static final String PREFS = "prism_live_agent";
@@ -35,12 +33,21 @@ final class LiveAgentConfig {
     static final int MODE_DRIVE = 0;
     static final int MODE_GUIDE = 1;
 
-    static final String PROVIDER_LABEL = "OpenCode Go";
+    static final String PROVIDER_LABEL = "Live Provider";
+    static final String LEGACY_PROVIDER_LABEL = "OpenCode Go";
+    static final String PROTOCOL_GOOGLE = "google-generative";
+    static final String PROTOCOL_OPENCODE = "opencode-go";
+    static final String GOOGLE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
     static final String WS_URL = "wss://opencode.ai/inference/go/openai/v1/responses";
     static final String RESPONSES_HTTP_URL = "https://opencode.ai/inference/go/openai/v1/responses";
     static final String ANTHROPIC_URL = "https://opencode.ai/inference/go/anthropic/v1/messages";
 
-    /** Suggested models shown in the HUD picker; any OpenCode Go model id can be entered manually. */
+    /** Gemini presets shown in the HUD picker when the Live Provider is Google AI Studio. */
+    static final String[] GOOGLE_PRESET_MODEL_IDS = {
+            "gemini-4-hydrogen", "gemini-3.5-flash"
+    };
+
+    /** Legacy OpenCode Go presets kept for pre-Live-Provider installs. */
     static final String[] PRESET_MODEL_IDS = {
             "kimi-k3.2-flash", "qwen4-max"
     };
@@ -51,9 +58,12 @@ final class LiveAgentConfig {
         String modelId = "";
         String modelLabel = "";
         String providerLabel = PROVIDER_LABEL;
+        String protocol = PROTOCOL_OPENCODE;
+        String baseURL = "";
         String wsUrl = WS_URL;
         String anthropicUrl = ANTHROPIC_URL;
         String effort = "none";
+        boolean fromLiveProvider = false;
 
         boolean hasKey() {
             return !TextUtils.isEmpty(apiKey);
@@ -65,6 +75,10 @@ final class LiveAgentConfig {
 
         boolean available() {
             return hasKey() && hasModel();
+        }
+
+        boolean isGoogle() {
+            return PROTOCOL_GOOGLE.equalsIgnoreCase(protocol);
         }
 
         String displayName() {
@@ -87,44 +101,82 @@ final class LiveAgentConfig {
         ProviderStore.init(app);
         SharedPreferences prefs = prefs(app);
 
+        ProviderStore.Config live = ProviderStore.active(app, ProviderStore.MODE_LIVE);
+        if (live != null) {
+            applyLiveProvider(config, live, prefs);
+            return config;
+        }
+        if (ProviderStore.loadState(app, ProviderStore.MODE_LIVE) != null) {
+            // Live Provider is configured but no provider is currently enabled:
+            // do not silently fall back to the normal LLM provider/key.
+            config.providerLabel = PROVIDER_LABEL;
+            config.protocol = PROTOCOL_GOOGLE;
+            config.modelId = normalizeModel(prefs.getString(PREF_MODEL, ""));
+            config.modelLabel = modelLabel(config.modelId);
+            return config;
+        }
+
+        // Legacy pre-Live-Provider installs: OpenCode Go key + model in live prefs.
         String model = normalizeModel(prefs.getString(PREF_MODEL, ""));
-        if (model.isEmpty()) model = modelFromProviderState(app);
-        if (model.isEmpty()) model = modelFromActiveGo(app);
-        config.modelId = model;
-        config.modelLabel = model.isEmpty() ? "" : modelLabel(model);
-
-        String explicit = clean(prefs.getString(PREF_KEY, ""));
-        if (!explicit.isEmpty()) {
-            config.apiKey = explicit;
-            config.keySource = "live";
-            return config;
-        }
-
-        String fromProviders = keyFromProviderState(app);
-        if (!fromProviders.isEmpty()) {
-            config.apiKey = fromProviders;
-            config.keySource = "provider";
-            return config;
-        }
-
-        String legacy = legacyKey(app);
-        if (!legacy.isEmpty()) {
-            config.apiKey = legacy;
-            config.keySource = "legacy";
-            return config;
-        }
-
-        String fromActive = activeGoKey(app);
-        if (!fromActive.isEmpty()) {
-            config.apiKey = fromActive;
-            config.keySource = "active";
+        String explicitKey = clean(prefs.getString(PREF_KEY, ""));
+        if (!model.isEmpty() || !explicitKey.isEmpty()) {
+            config.providerLabel = LEGACY_PROVIDER_LABEL;
+            config.protocol = PROTOCOL_OPENCODE;
+            config.modelId = model;
+            config.modelLabel = model.isEmpty() ? "" : modelLabel(model);
+            config.apiKey = explicitKey;
+            config.keySource = explicitKey.isEmpty() ? "" : "live";
         }
         return config;
+    }
+
+    private static void applyLiveProvider(Config config, ProviderStore.Config live,
+                                          SharedPreferences prefs) {
+        config.fromLiveProvider = true;
+        String providerName = clean(live.providerName);
+        config.providerLabel = providerName.isEmpty() ? PROVIDER_LABEL : providerName;
+        String protocol = clean(live.protocol);
+        config.protocol = protocol.isEmpty() ? PROTOCOL_GOOGLE : protocol;
+        String base = clean(live.baseURL);
+        if (base.isEmpty() && PROTOCOL_GOOGLE.equalsIgnoreCase(config.protocol)) {
+            base = GOOGLE_BASE_URL;
+        }
+        config.baseURL = base;
+        config.apiKey = clean(live.apiKey);
+        config.keySource = config.hasKey() ? "live-provider" : "";
+
+        String providerModel = normalizeModel(live.modelId);
+        String prefModel = normalizeModel(prefs.getString(PREF_MODEL, ""));
+        String model = providerModel;
+        if (!prefModel.isEmpty() && modelCompatible(config.protocol, prefModel)) {
+            model = prefModel;
+        }
+        config.modelId = model;
+        String label = modelLabel(model);
+        if (label.equals(model) && model.equals(providerModel)) {
+            String providerLabelForModel = clean(live.modelName);
+            if (!providerLabelForModel.isEmpty()) label = providerLabelForModel;
+        }
+        config.modelLabel = model.isEmpty() ? "" : label;
+    }
+
+    private static boolean modelCompatible(String protocol, String model) {
+        if (model == null || model.isEmpty()) return false;
+        if (PROTOCOL_GOOGLE.equalsIgnoreCase(protocol)) {
+            return model.toLowerCase(Locale.ROOT).startsWith("gemini");
+        }
+        return true;
     }
 
     static void saveKey(Context context, String key) {
         if (context == null) return;
         String value = clean(key);
+        if (ProviderStore.ensureDefaultLiveState(context, value)) {
+            SharedPreferences.Editor editor = prefs(context).edit();
+            editor.remove(PREF_KEY);
+            editor.apply();
+            return;
+        }
         SharedPreferences.Editor editor = prefs(context).edit();
         if (value.isEmpty()) editor.remove(PREF_KEY);
         else editor.putString(PREF_KEY, value);
@@ -148,10 +200,33 @@ final class LiveAgentConfig {
         return resolve(context).hasModel();
     }
 
+    /** Preset model ids shown in the HUD picker for the current Live Provider. */
+    static String[] presetModelIds(Context context) {
+        Config cfg = resolve(context);
+        if (cfg.isGoogle()) return GOOGLE_PRESET_MODEL_IDS;
+        return PRESET_MODEL_IDS;
+    }
+
     static String modelLabel(String modelId) {
         String id = normalizeModel(modelId);
         if (id.isEmpty()) return "";
         switch (id.toLowerCase(Locale.ROOT)) {
+            case "gemini-4-hydrogen":
+                return "Gemini 4 Hydrogen";
+            case "gemini-4-neon":
+                return "Gemini 4 Neon";
+            case "gemini-4-carbon":
+                return "Gemini 4 Carbon";
+            case "gemini-3.5-flash":
+                return "Gemini 3.5 Flash";
+            case "gemini-3.5-flash-lite":
+                return "Gemini 3.5 Flash Lite";
+            case "gemini-live-1":
+                return "Gemini Live 1";
+            case "gemini-live-duplex-1":
+                return "Gemini Live Duplex 1";
+            case "gemini-4-live":
+                return "Gemini 4 Live";
             case "kimi-k3.2-flash":
                 return "Kimi K3.2 Flash";
             case "qwen4-max":
@@ -187,141 +262,6 @@ final class LiveAgentConfig {
         String model = clean(value);
         if (model.isEmpty() || !model.matches("[A-Za-z0-9._\\-/:]+")) return "";
         return model;
-    }
-
-    private static String modelFromProviderState(Context context) {
-        JSONObject state = ProviderStore.loadState(context, ProviderStore.MODE_LLM);
-        if (state == null) return "";
-        JSONArray providers = state.optJSONArray("providers");
-        if (providers == null) return "";
-        String firstAnyGo = "";
-        for (int i = 0; i < providers.length(); i += 1) {
-            JSONObject provider = providers.optJSONObject(i);
-            if (provider == null || !isGoProvider(provider)) continue;
-            String active = normalizeModel(provider.optString("_activeModelId", ""));
-            String enabledModel = "";
-            String firstModel = "";
-            JSONArray models = provider.optJSONArray("models");
-            if (models != null) {
-                for (int j = 0; j < models.length(); j += 1) {
-                    JSONObject model = models.optJSONObject(j);
-                    if (model == null) continue;
-                    String id = normalizeModel(model.optString("id", ""));
-                    if (id.isEmpty()) continue;
-                    if (firstModel.isEmpty()) firstModel = id;
-                    if (enabledModel.isEmpty() && model.optBoolean("enabled", false)) enabledModel = id;
-                }
-            }
-            boolean enabled = provider.optBoolean("enabled", false);
-            if (enabled && !enabledModel.isEmpty()) return enabledModel;
-            if (enabled && !active.isEmpty()) return active;
-            if (firstAnyGo.isEmpty()) {
-                if (!active.isEmpty()) firstAnyGo = active;
-                else if (!enabledModel.isEmpty()) firstAnyGo = enabledModel;
-                else if (!firstModel.isEmpty()) firstAnyGo = firstModel;
-            }
-        }
-        return firstAnyGo;
-    }
-
-    private static String modelFromActiveGo(Context context) {
-        ProviderStore.Config active = ProviderStore.active(context, ProviderStore.MODE_LLM);
-        if (active == null) return "";
-        String base = active.baseURL == null ? "" : active.baseURL.toLowerCase(Locale.ROOT);
-        String provider = ((active.providerId == null ? "" : active.providerId) + " "
-                + (active.providerName == null ? "" : active.providerName)).toLowerCase(Locale.ROOT);
-        if (base.contains("opencode.ai") || provider.contains("opencode")) {
-            return normalizeModel(active.modelId);
-        }
-        return "";
-    }
-
-    private static String keyFromProviderState(Context context) {
-        JSONObject state = ProviderStore.loadState(context, ProviderStore.MODE_LLM);
-        if (state == null) return "";
-        JSONArray providers = state.optJSONArray("providers");
-        if (providers == null) return "";
-
-        String enabledGo = "";
-        String anyGo = "";
-        String enabledOpenCode = "";
-        for (int i = 0; i < providers.length(); i += 1) {
-            JSONObject provider = providers.optJSONObject(i);
-            if (provider == null) continue;
-            String key = providerKey(provider);
-            if (key.isEmpty()) continue;
-            boolean enabled = provider.optBoolean("enabled", false);
-            boolean go = isGoProvider(provider);
-            boolean openCode = mentionsOpenCode(provider);
-            if (enabled && go && enabledGo.isEmpty()) enabledGo = key;
-            if (go && anyGo.isEmpty()) anyGo = key;
-            if (enabled && openCode && enabledOpenCode.isEmpty()) enabledOpenCode = key;
-        }
-        if (!enabledGo.isEmpty()) return enabledGo;
-        if (!anyGo.isEmpty()) return anyGo;
-        return enabledOpenCode;
-    }
-
-    private static String activeGoKey(Context context) {
-        ProviderStore.Config active = ProviderStore.active(context, ProviderStore.MODE_LLM);
-        if (active == null || active.apiKey == null) return "";
-        String base = active.baseURL == null ? "" : active.baseURL.toLowerCase(Locale.ROOT);
-        String provider = ((active.providerId == null ? "" : active.providerId) + " "
-                + (active.providerName == null ? "" : active.providerName)).toLowerCase(Locale.ROOT);
-        if (base.contains("opencode.ai") || provider.contains("opencode")) {
-            return clean(active.apiKey);
-        }
-        return "";
-    }
-
-    private static String legacyKey(Context context) {
-        try {
-            SharedPreferences prefs = context.getSharedPreferences("cream_launcher", 0);
-            return clean(prefs.getString("agent_api_key", ""));
-        } catch (Throwable ignored) {
-            return "";
-        }
-    }
-
-    private static String providerKey(JSONObject provider) {
-        String key = clean(provider.optString("secret", ""));
-        if (key.isEmpty()) key = clean(provider.optString("apiKey", ""));
-        if (key.isEmpty()) {
-            JSONObject env = provider.optJSONObject("envValues");
-            key = clean(ProviderStore.keyFromEnv(env));
-        }
-        // The settings page masks stored keys in keyMasked; never treat a mask as a key.
-        if (key.indexOf('…') >= 0 || key.contains("****")) return "";
-        return key;
-    }
-
-    private static boolean isGoProvider(JSONObject provider) {
-        String ids = (provider.optString("id", "") + " " + provider.optString("catalogId", "") + " "
-                + provider.optString("presetId", "") + " " + provider.optString("name", ""))
-                .toLowerCase(Locale.ROOT);
-        if (ids.contains("opencode-go") || ids.contains("opencode go")) return true;
-        String base = (provider.optString("baseUrl", "") + " " + provider.optString("baseUrlTemplate", ""))
-                .toLowerCase(Locale.ROOT);
-        if (base.contains("opencode.ai/inference/go") || base.contains("opencode.ai/zen/go")) return true;
-        JSONArray models = provider.optJSONArray("models");
-        if (models != null) {
-            for (int i = 0; i < models.length(); i += 1) {
-                JSONObject model = models.optJSONObject(i);
-                if (model == null || !model.optBoolean("enabled", false)) continue;
-                String mb = (model.optString("baseUrl", "") + " "
-                        + model.optString("baseUrlTemplate", "")).toLowerCase(Locale.ROOT);
-                if (mb.contains("opencode.ai/inference/go") || mb.contains("opencode.ai/zen/go")) return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean mentionsOpenCode(JSONObject provider) {
-        String text = (provider.optString("id", "") + " " + provider.optString("catalogId", "") + " "
-                + provider.optString("presetId", "") + " " + provider.optString("name", "") + " "
-                + provider.optString("baseUrl", "") + " " + provider.optString("baseUrlTemplate", ""))
-                .toLowerCase(Locale.ROOT);
-        return text.contains("opencode");
     }
 
     private static String clean(String value) {

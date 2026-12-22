@@ -31,9 +31,9 @@ import java.util.List;
  * for optional microphone permission (if not granted), then starts
  * {@link LiveSessionService} directly through the accessibility screenshot
  * stream. No MediaProjection consent dialog, no single-app chooser and no
- * system chime are shown. It also hosts the small "enter OpenCode Go key"
+ * system chime are shown. It also hosts the small "enter Live Provider key"
  * dialog when no key has been configured yet, so real-time setup never
- * depends on changing the normal LLM provider selection.
+ * depends on changing the normal LLM or AR provider selection.
  */
 public final class LiveStartActivity extends Activity {
     private static final String TAG = "PrismLiveStart";
@@ -153,7 +153,7 @@ public final class LiveStartActivity extends Activity {
 
     private void showKeyDialog(boolean continueToLive) {
         final EditText input = new EditText(this);
-        input.setHint("oc_sk_…");
+        input.setHint("AQ.… 或 AIza…");
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         input.setTextSize(14f);
@@ -167,8 +167,8 @@ public final class LiveStartActivity extends Activity {
         box.addView(input, new FrameLayout.LayoutParams(-1, -2));
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
-                .setTitle(continueToLive ? "连接 OpenCode Go" : "OpenCode Go Key")
-                .setMessage("实时接管使用 OpenCode Go 模型。粘贴 OpenCode Go API Key，仅保存在本机。")
+                .setTitle(continueToLive ? "连接 Live Provider" : "Live Provider Key")
+                .setMessage("悬浮窗 Live 使用 设置 → Live Provider 的模型（默认 Google Gemini / AI Studio）。粘贴 API Key，仅保存在本机。")
                 .setView(box)
                 .setPositiveButton(continueToLive ? "保存并启动" : "保存", (dialog, which) -> {
                     String key = input.getText() == null ? "" : input.getText().toString().trim();
@@ -180,7 +180,7 @@ public final class LiveStartActivity extends Activity {
                     LiveAgentConfig.saveKey(this, key);
                     LiveAgentSession.reloadConfigFromPrefs();
                     if (!continueToLive) {
-                        Toast.makeText(this, "已保存，实时接管将使用 OpenCode Go 模型", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "已保存到 Live Provider，实时接管将使用其中的模型", Toast.LENGTH_SHORT).show();
                         finish();
                     } else {
                         if (statusView != null) {
