@@ -20,6 +20,7 @@ import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
@@ -503,6 +504,7 @@ final class LiveHudOverlay {
                 });
             }
             root.setOnTouchListener((v, event) -> onCapsuleTouch(v, event));
+            disableSoundEffects(root);
             return root;
         } catch (Exception error) {
             Log.w(TAG, "Unable to inflate live capsule", error);
@@ -763,10 +765,26 @@ final class LiveHudOverlay {
                 collapseToCapsule();
                 if (s != null) s.approve(true);
             });
+            disableSoundEffects(root);
             return root;
         } catch (Exception error) {
             Log.w(TAG, "Unable to inflate live panel", error);
             return null;
+        }
+    }
+
+    /** HUD controls stay silent even when system touch/click sounds are enabled. */
+    private static void disableSoundEffects(View view) {
+        if (view == null) return;
+        try {
+            view.setSoundEffectsEnabled(false);
+            if (view instanceof ViewGroup) {
+                ViewGroup group = (ViewGroup) view;
+                for (int i = 0; i < group.getChildCount(); i++) {
+                    disableSoundEffects(group.getChildAt(i));
+                }
+            }
+        } catch (Throwable ignored) {
         }
     }
 

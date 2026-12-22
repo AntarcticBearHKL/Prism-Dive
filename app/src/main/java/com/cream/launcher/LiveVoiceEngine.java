@@ -4,6 +4,7 @@ import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -37,9 +38,16 @@ final class LiveVoiceEngine {
         void onFallbackState(boolean recording, boolean transcribing);
     }
 
+    private static final long MUTE_BEFORE_START_MS = 300L;
+    private static final String PREF_SYSTEM_MUTED = "voice_system_stream_muted";
+    private static final int[] TRANSIENT_BEEP_STREAMS = {
+            AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_RING
+    };
+
     private final Context context;
     private final Callback callback;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final AudioManager audioManager;
 
     private SpeechRecognizer recognizer;
     private Intent recognizerIntent;
@@ -52,6 +60,13 @@ final class LiveVoiceEngine {
     private boolean fallback;
     private int consecutiveErrors;
     private String lastPartial = "";
+    private final ArrayList<Integer> transientMutedStreams = new ArrayList<>();
+    private boolean transientBeepMuted;
+    private boolean systemBeepMuted;
+    private boolean beepLogOnce;
+    private final Runnable restoreBeepRunnable = this::restoreTransientBeepStreams;
+    private final Runnable restoreSystemRunnable = this::restoreSystemStream;
+    private final Runnable startRunnable = this::startListeningNow;
     private final Runnable restartRunnable = new Runnable() {
         @Override
         public void run() {
@@ -67,6 +82,12 @@ final class LiveVoiceEngine {
         this.context = context.getApplicationContext();
         this.callback = callback;
         this.supported = safeIsRecognitionAvailable(this.context);
+        AudioManager manager = null;
+        try {
+            manager = (AudioManager) this.context.getSystemService(Context.AUDIO_SERVICE);
+        } catch (Throwable ignored) {
+        }
+        this.audioManager = manager;
     }
 
     void start() {
@@ -186,6 +207,7 @@ final class LiveVoiceEngine {
         released = true;
         continuousEnabled = false;
         main.removeCallbacks(restartRunnable);
+        main.removeCallbacks(startRunnable);
         if (recognizer != null) {
             try {
                 recognizer.cancel();
@@ -203,6 +225,35 @@ final class LiveVoiceEngine {
         }
         fallbackRecording = false;
         fallbackTranscribing = false;
+        scheduleBeepRestore(240L);
+        scheduleSystemRestore(260L);
+    }
+
+    /** Restores STREAM_SYSTEM if a previous process died while speech beep suppression was active. */
+    static void recoverStaleBeepMute(Context context) {
+        if (context == null) return;
+        try {
+            android.content.SharedPreferences prefs = LiveAgentConfig.prefs(context);
+            if (!prefs.getBoolean(PREF_SYSTEM_MUTED, false)) return;
+            AudioManager manager = (AudioManager) context.getApplicationContext()
+                    .getSystemService(Context.AUDIO_SERVICE);
+            if (manager != null) {
+                try {
+                    if (manager.isStreamMute(AudioManager.STREAM_SYSTEM)) {
+                        try {
+                            manager.adjustStreamVolume(AudioManager.STREAM_SYSTEM,
+                                    AudioManager.ADJUST_UNMUTE, 0);
+                        } catch (Throwable firstFailure) {
+                            manager.setStreamMute(AudioManager.STREAM_SYSTEM, false);
+                        }
+                    }
+                } catch (Throwable error) {
+                    Log.w(TAG, "Unable to recover muted system stream", error);
+                }
+            }
+            prefs.edit().putBoolean(PREF_SYSTEM_MUTED, false).apply();
+        } catch (Throwable ignored) {
+        }
     }
 
     // ------------------------------------------------------------------ continuous recognition
@@ -215,6 +266,23 @@ final class LiveVoiceEngine {
             return;
         }
         main.removeCallbacks(restartRunnable);
+        main.removeCallbacks(startRunnable);
+        main.removeCallbacks(restoreSystemRunnable);
+        starting = true;
+        // SpeechRecognizer plays a system beep on every start/restart. Keep the
+        // UI/beep STREAM_SYSTEM muted while continuous listening is enabled (never
+        // notifications long-term, ring, music, or alarms) and mute notification/
+        // ring briefly around each start/stop transition.
+        muteBeepStreamsForStart();
+        callback.onVoiceState(true, continuousEnabled ? "聆听中" : "语音已暂停");
+        main.postDelayed(startRunnable, MUTE_BEFORE_START_MS);
+    }
+
+    private void startListeningNow() {
+        if (released || fallback || !continuousEnabled || paused) {
+            scheduleBeepRestore(160L);
+            return;
+        }
         try {
             if (recognizer == null) {
                 String[] candidates = new String[]{"zh-CN", Locale.getDefault().toLanguageTag()};
@@ -225,9 +293,9 @@ final class LiveVoiceEngine {
             if (recognizerIntent == null) recognizerIntent = buildRecognizerIntent();
             starting = true;
             recognizer.startListening(recognizerIntent);
-            callback.onVoiceState(true, continuousEnabled ? "聆听中" : "语音已暂停");
         } catch (Throwable error) {
             starting = false;
+            scheduleBeepRestore(260L);
             Log.w(TAG, "startListening failed", error);
             consecutiveErrors++;
             if (consecutiveErrors >= 3) {
@@ -236,6 +304,112 @@ final class LiveVoiceEngine {
                 scheduleRestart(900L);
             }
         }
+    }
+
+    private void muteBeepStreamsForStart() {
+        main.removeCallbacks(restoreBeepRunnable);
+        main.removeCallbacks(restoreSystemRunnable);
+        if (audioManager == null) return;
+        if (!systemBeepMuted) {
+            if (muteStream(AudioManager.STREAM_SYSTEM)) {
+                systemBeepMuted = true;
+                try {
+                    LiveAgentConfig.prefs(context).edit().putBoolean(PREF_SYSTEM_MUTED, true).apply();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (!transientBeepMuted) {
+            transientMutedStreams.clear();
+            for (int stream : TRANSIENT_BEEP_STREAMS) {
+                if (muteStream(stream)) transientMutedStreams.add(stream);
+            }
+            transientBeepMuted = true;
+        }
+        if (!beepLogOnce && (systemBeepMuted || !transientMutedStreams.isEmpty())) {
+            beepLogOnce = true;
+            Log.i(TAG, "speech beep suppression: system=" + systemBeepMuted
+                    + " transient=" + transientMutedStreams);
+        }
+        // Hard safety net for the short-lived notification/ring mute only;
+        // STREAM_SYSTEM is restored when listening stops or in recoverStaleBeepMute().
+        main.postDelayed(restoreBeepRunnable, 2200L);
+    }
+
+    private boolean muteStream(int stream) {
+        try {
+            if (audioManager.isStreamMute(stream)) return false;
+            try {
+                audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0);
+            } catch (Throwable firstFailure) {
+                audioManager.setStreamMute(stream, true);
+            }
+            boolean muted = audioManager.isStreamMute(stream);
+            if (!muted) Log.d(TAG, "beep mute ignored for stream " + streamName(stream));
+            return muted;
+        } catch (Throwable error) {
+            Log.d(TAG, "cannot mute beep stream " + streamName(stream) + ": "
+                    + error.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    private void scheduleBeepRestore(long delayMs) {
+        if (!transientBeepMuted || audioManager == null) return;
+        main.removeCallbacks(restoreBeepRunnable);
+        main.postDelayed(restoreBeepRunnable, Math.max(40L, delayMs));
+    }
+
+    private void scheduleSystemRestore(long delayMs) {
+        if (!systemBeepMuted || audioManager == null) return;
+        main.removeCallbacks(restoreSystemRunnable);
+        main.postDelayed(restoreSystemRunnable, Math.max(40L, delayMs));
+    }
+
+    private void restoreTransientBeepStreams() {
+        main.removeCallbacks(restoreBeepRunnable);
+        if (!transientBeepMuted) return;
+        transientBeepMuted = false;
+        if (audioManager != null) {
+            for (int stream : transientMutedStreams) {
+                unmuteStream(stream);
+            }
+        }
+        transientMutedStreams.clear();
+    }
+
+    private void restoreSystemStream() {
+        main.removeCallbacks(restoreSystemRunnable);
+        if (!systemBeepMuted) return;
+        systemBeepMuted = false;
+        beepLogOnce = false;
+        if (audioManager != null) {
+            unmuteStream(AudioManager.STREAM_SYSTEM);
+        }
+        try {
+            LiveAgentConfig.prefs(context).edit().putBoolean(PREF_SYSTEM_MUTED, false).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void unmuteStream(int stream) {
+        if (audioManager == null) return;
+        try {
+            try {
+                audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0);
+            } catch (Throwable firstFailure) {
+                audioManager.setStreamMute(stream, false);
+            }
+        } catch (Throwable error) {
+            Log.w(TAG, "cannot restore stream " + streamName(stream), error);
+        }
+    }
+
+    private static String streamName(int stream) {
+        if (stream == AudioManager.STREAM_SYSTEM) return "system";
+        if (stream == AudioManager.STREAM_NOTIFICATION) return "notification";
+        if (stream == AudioManager.STREAM_RING) return "ring";
+        return String.valueOf(stream);
     }
 
     private Intent buildRecognizerIntent() {
@@ -247,15 +421,16 @@ final class LiveVoiceEngine {
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
         intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
         intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false);
-        intent.putExtra("android.speech.extra.SPEECH_INPUT_MINIMUM_LENGTH_MILLIS", 900);
-        intent.putExtra("android.speech.extra.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 650);
-        intent.putExtra("android.speech.extra.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 420);
+        intent.putExtra("android.speech.extra.SPEECH_INPUT_MINIMUM_LENGTH_MILLIS", 1200);
+        intent.putExtra("android.speech.extra.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 850);
+        intent.putExtra("android.speech.extra.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 560);
         intent.putExtra("android.speech.extra.DICTATION_MODE", true);
         return intent;
     }
 
     private void stopListening() {
         main.removeCallbacks(restartRunnable);
+        main.removeCallbacks(startRunnable);
         starting = false;
         lastPartial = "";
         if (recognizer != null) {
@@ -264,6 +439,8 @@ final class LiveVoiceEngine {
             } catch (Throwable ignored) {
             }
         }
+        scheduleBeepRestore(240L);
+        scheduleSystemRestore(280L);
     }
 
     private void scheduleRestart(long delayMs) {
@@ -279,11 +456,15 @@ final class LiveVoiceEngine {
             starting = false;
             consecutiveErrors = 0;
             callback.onVoiceState(true, "聆听中");
+            // The start beep fires around onReadyForSpeech; keep the streams muted
+            // briefly past it, then always restore.
+            scheduleBeepRestore(650L);
         }
 
         @Override
         public void onBeginningOfSpeech() {
             lastPartial = "";
+            scheduleBeepRestore(260L);
         }
 
         @Override
@@ -296,13 +477,20 @@ final class LiveVoiceEngine {
 
         @Override
         public void onEndOfSpeech() {
+            if (released || fallback) return;
+            // End-of-speech tones are emitted around this transition on some
+            // recognizers; mute the same brief window until results/errors arrive.
+            muteBeepStreamsForStart();
         }
 
         @Override
         public void onError(int error) {
             if (released || fallback) return;
             starting = false;
-            if (!continuousEnabled || paused) return;
+            if (!continuousEnabled || paused) {
+                scheduleBeepRestore(140L);
+                return;
+            }
             switch (error) {
                 case SpeechRecognizer.ERROR_NO_MATCH:
                 case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
@@ -315,6 +503,8 @@ final class LiveVoiceEngine {
                     return;
                 case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
                     continuousEnabled = false;
+                    scheduleBeepRestore(140L);
+                    scheduleSystemRestore(260L);
                     callback.onVoiceState(false, "未授权麦克风");
                     callback.onVoiceError("未授权麦克风，可在 HUD 里打字");
                     return;
@@ -348,6 +538,9 @@ final class LiveVoiceEngine {
             starting = false;
             String text = bestResult(results);
             lastPartial = "";
+            if (!continuousEnabled || paused) {
+                scheduleBeepRestore(140L);
+            }
             if (!text.isEmpty() && continuousEnabled) {
                 callback.onUtterance(text);
             } else {
