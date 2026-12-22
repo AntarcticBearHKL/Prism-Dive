@@ -95,7 +95,7 @@ Nothing Phone (4b) 上的 Agent-native 桌面。
 ## 构建 / 安装
 
 ```powershell
-cd D:\Dev\cream-launcher
+cd D:\Dev\Prism-Dive
 .\gradlew.bat assembleDebug
 C:\Programs\AndroidSDK\platform-tools\adb.exe install -r app\build\outputs\apk\debug\app-debug.apk
 ```
