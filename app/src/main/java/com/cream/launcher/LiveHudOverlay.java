@@ -23,6 +23,7 @@ import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
@@ -40,6 +41,10 @@ import java.util.Collections;
  */
 final class LiveHudOverlay {
     private static final String TAG = "PrismLiveHud";
+    private static final int CAPSULE_HEIGHT_DP = 64;
+    private static final int CAPSULE_ESTIMATE_WIDTH_DP = 292;
+    private static final int PANEL_MARGIN_DP = 6;
+    private static final int PANEL_TOP_GAP_DP = 6;
     private static final Handler main = new Handler(Looper.getMainLooper());
 
     private static CreamAccessibilityService service;
@@ -162,9 +167,8 @@ final class LiveHudOverlay {
                 }
             }
             if (panelAdded && panel != null && panelLp != null) {
-                int margin = dp(12);
-                panelLp.width = Math.max(dp(280), screenW - margin * 2);
-                panelLp.y = statusBarHeight() + dp(8);
+                panelLp.width = panelWidthPx();
+                panelLp.y = panelTopPx();
                 try {
                     wm.updateViewLayout(panel, panelLp);
                 } catch (Exception ignored) {
@@ -455,7 +459,8 @@ final class LiveHudOverlay {
             if (capsule == null) capsule = buildCapsule();
             if (capsule == null) return;
             SharedPreferences prefs = LiveAgentConfig.prefs(service);
-            int defaultX = Math.max(dp(6), screenW - dp(168));
+            final boolean hasSavedPosition = prefs.contains("hud_x");
+            int defaultX = Math.max(dp(4), screenW - dp(CAPSULE_ESTIMATE_WIDTH_DP) - dp(4));
             int defaultY = Math.max(dp(6), Math.round(screenH * 0.55f));
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.WRAP_CONTENT,
@@ -467,8 +472,12 @@ final class LiveHudOverlay {
                             | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
                     PixelFormat.TRANSLUCENT);
             lp.gravity = Gravity.TOP | Gravity.START;
-            lp.x = clamp(prefs.getInt("hud_x", defaultX), 0, Math.max(0, screenW - dp(120)));
-            lp.y = clamp(prefs.getInt("hud_y", defaultY), 0, Math.max(0, screenH - dp(52)));
+            lp.x = hasSavedPosition
+                    ? clamp(prefs.getInt("hud_x", defaultX), 0,
+                            Math.max(0, screenW - dp(CAPSULE_ESTIMATE_WIDTH_DP)))
+                    : defaultX;
+            lp.y = clamp(prefs.getInt("hud_y", defaultY), 0,
+                    Math.max(0, screenH - dp(CAPSULE_HEIGHT_DP)));
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams
                     .LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
             lp.setFitInsetsTypes(0);
@@ -477,7 +486,18 @@ final class LiveHudOverlay {
             try {
                 wm.addView(capsule, lp);
                 capsuleAdded = true;
-                capsule.post(() -> clampCapsulePosition(true));
+                animateCapsuleIn();
+                capsule.post(() -> {
+                    if (!capsuleAdded || capsule == null || capsuleLp == null) return;
+                    if (!hasSavedPosition) {
+                        capsuleLp.x = Math.max(dp(4), screenW - Math.max(1, capsule.getWidth()) - dp(4));
+                        try {
+                            wm.updateViewLayout(capsule, capsuleLp);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    clampCapsulePosition(true);
+                });
             } catch (Exception error) {
                 Log.w(TAG, "Unable to add live capsule", error);
                 capsuleAdded = false;
@@ -530,8 +550,8 @@ final class LiveHudOverlay {
                     dragging = true;
                 }
                 if (dragging) {
-                    int viewW = Math.max(dp(120), capsule == null ? dp(160) : capsule.getWidth());
-                    int viewH = Math.max(dp(42), capsule == null ? dp(42) : capsule.getHeight());
+                    int viewW = capsuleWidthPx();
+                    int viewH = capsuleHeightPx();
                     capsuleLp.x = clamp(startX + Math.round(dx), 0, Math.max(0, screenW - viewW));
                     capsuleLp.y = clamp(startY + Math.round(dy), 0, Math.max(0, screenH - viewH));
                     try {
@@ -563,8 +583,8 @@ final class LiveHudOverlay {
 
     private static void clampCapsulePosition(boolean persist) {
         if (capsuleLp == null || capsule == null) return;
-        int w = Math.max(dp(120), capsule.getWidth());
-        int h = Math.max(dp(42), capsule.getHeight());
+        int w = capsuleWidthPx();
+        int h = capsuleHeightPx();
         int nx = clamp(capsuleLp.x, 0, Math.max(0, screenW - w));
         int ny = clamp(capsuleLp.y, 0, Math.max(0, screenH - h));
         if (nx != capsuleLp.x || ny != capsuleLp.y) {
@@ -580,8 +600,8 @@ final class LiveHudOverlay {
 
     private static void snapCapsuleToEdge() {
         if (capsuleLp == null || capsule == null) return;
-        int w = Math.max(dp(120), capsule.getWidth());
-        int h = Math.max(dp(42), capsule.getHeight());
+        int w = capsuleWidthPx();
+        int h = capsuleHeightPx();
         int margin = dp(4);
         capsuleLp.x = capsuleLp.x + w / 2 < screenW / 2 ? margin : Math.max(margin, screenW - w - margin);
         capsuleLp.y = clamp(capsuleLp.y, 0, Math.max(0, screenH - h));
@@ -602,10 +622,26 @@ final class LiveHudOverlay {
     private static void removeCapsuleWindow() {
         if (!capsuleAdded) return;
         try {
+            if (capsule != null) capsule.animate().cancel();
             if (wm != null && capsule != null) wm.removeView(capsule);
         } catch (Exception ignored) {
         }
         capsuleAdded = false;
+    }
+
+    private static void animateCapsuleIn() {
+        if (capsule == null) return;
+        capsule.animate().cancel();
+        capsule.setScaleX(0.86f);
+        capsule.setScaleY(0.86f);
+        capsule.setAlpha(0f);
+        capsule.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .alpha(1f)
+                .setDuration(210L)
+                .setInterpolator(new DecelerateInterpolator(1.8f))
+                .start();
     }
 
     // ------------------------------------------------------------------ panel
@@ -635,9 +671,8 @@ final class LiveHudOverlay {
         if (!panelAdded) {
             if (panel == null) panel = buildPanel();
             if (panel == null) return;
-            int margin = dp(12);
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    Math.max(dp(280), screenW - margin * 2),
+                    panelWidthPx(),
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
@@ -645,7 +680,7 @@ final class LiveHudOverlay {
                             | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
                     PixelFormat.TRANSLUCENT);
             lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-            lp.y = statusBarHeight() + dp(8);
+            lp.y = panelTopPx();
             lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams
                     .LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
@@ -655,15 +690,15 @@ final class LiveHudOverlay {
             try {
                 wm.addView(panel, lp);
                 panelAdded = true;
+                animatePanelIn();
                 panel.post(() -> applyGestureExclusion(panel));
             } catch (Exception error) {
                 Log.w(TAG, "Unable to add live panel", error);
                 panelAdded = false;
             }
         } else {
-            int margin = dp(12);
-            panelLp.width = Math.max(dp(280), screenW - margin * 2);
-            panelLp.y = statusBarHeight() + dp(8);
+            panelLp.width = panelWidthPx();
+            panelLp.y = panelTopPx();
             try {
                 wm.updateViewLayout(panel, panelLp);
             } catch (Exception ignored) {
@@ -822,10 +857,56 @@ final class LiveHudOverlay {
         hideKeyboard(panel);
         if (!panelAdded) return;
         try {
+            if (panel != null) {
+                panel.animate().cancel();
+                panel.setAlpha(1f);
+                panel.setScaleX(1f);
+                panel.setScaleY(1f);
+            }
             if (wm != null && panel != null) wm.removeView(panel);
         } catch (Exception ignored) {
         }
         panelAdded = false;
+    }
+
+    /** Opening the capsule visibly enlarges the panel into place. */
+    private static void animatePanelIn() {
+        if (panel == null) return;
+        panel.animate().cancel();
+        panel.setScaleX(0.78f);
+        panel.setScaleY(0.78f);
+        panel.setAlpha(0f);
+        panel.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .alpha(1f)
+                .setDuration(260L)
+                .setInterpolator(new DecelerateInterpolator(1.7f))
+                .start();
+    }
+
+    private static int panelWidthPx() {
+        return Math.max(dp(280), screenW - dp(PANEL_MARGIN_DP) * 2);
+    }
+
+    private static int panelTopPx() {
+        return statusBarHeight() + dp(PANEL_TOP_GAP_DP);
+    }
+
+    private static int capsuleWidthPx() {
+        if (capsule != null) {
+            int width = capsule.getWidth();
+            if (width > 0) return width;
+        }
+        return dp(CAPSULE_ESTIMATE_WIDTH_DP);
+    }
+
+    private static int capsuleHeightPx() {
+        if (capsule != null) {
+            int height = capsule.getHeight();
+            if (height > 0) return height;
+        }
+        return dp(CAPSULE_HEIGHT_DP);
     }
 
     private static void removeAllWindows() {

@@ -2,20 +2,20 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/live_capsule_root"
     android:layout_width="wrap_content"
-    android:layout_height="42dp"
+    android:layout_height="64dp"
     android:background="@drawable/live_capsule_bg"
     android:clickable="true"
-    android:elevation="10dp"
+    android:elevation="12dp"
     android:focusable="false"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingStart="10dp"
-    android:paddingEnd="5dp">
+    android:paddingStart="16dp"
+    android:paddingEnd="8dp">
 
     <View
         android:id="@+id/live_capsule_dot"
-        android:layout_width="8dp"
-        android:layout_height="8dp"
+        android:layout_width="11dp"
+        android:layout_height="11dp"
         android:background="@drawable/agent_control_dot"
         android:importantForAccessibility="no" />
 
@@ -23,41 +23,41 @@
         android:id="@+id/live_capsule_title"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="7dp"
+        android:layout_marginStart="10dp"
         android:fontFamily="@font/alibaba_puhuiti_bold"
         android:singleLine="true"
         android:text="棱跃"
         android:textColor="@color/ink"
-        android:textSize="12sp" />
+        android:textSize="18sp" />
 
     <TextView
         android:id="@+id/live_capsule_status"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="6dp"
+        android:layout_marginStart="8dp"
         android:ellipsize="end"
         android:fontFamily="@font/alibaba_puhuiti"
-        android:maxWidth="148dp"
+        android:maxWidth="136dp"
         android:singleLine="true"
         android:text="正在看屏"
         android:textColor="@color/ink_soft"
-        android:textSize="10sp" />
+        android:textSize="14sp" />
 
     <TextView
         android:id="@+id/live_capsule_stop"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="9dp"
+        android:layout_marginStart="12dp"
         android:background="@drawable/agent_control_stop_bg"
         android:clickable="true"
         android:fontFamily="@font/alibaba_puhuiti_bold"
         android:letterSpacing="0.12"
-        android:paddingStart="9dp"
-        android:paddingTop="6dp"
-        android:paddingEnd="9dp"
-        android:paddingBottom="6dp"
+        android:paddingStart="13dp"
+        android:paddingTop="11dp"
+        android:paddingEnd="13dp"
+        android:paddingBottom="11dp"
         android:singleLine="true"
         android:text="STOP"
         android:textColor="@color/cream"
-        android:textSize="9sp" />
+        android:textSize="13sp" />
 </LinearLayout>
