@@ -4,6 +4,9 @@
 
 Nothing Phone (4b) 上的 Agent-native 桌面。
 
+- 安装包名（applicationId）：`com.prismdive.launcher`
+- 代码 namespace / Java 包名保留 `com.cream.launcher`（组件类名为 `com.prismdive.launcher/com.cream.launcher.*`）
+
 ## 首页结构
 
 - **单一议程流**：`AgendaHomeView`（RecyclerView）按日期纵向排列

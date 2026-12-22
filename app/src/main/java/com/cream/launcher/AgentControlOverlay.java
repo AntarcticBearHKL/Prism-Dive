@@ -212,7 +212,8 @@ final class AgentControlOverlay {
                 return "system_navigation:" + (cls.isEmpty() ? pkg : pkg + "/" + cls);
             }
         }
-        if ("com.cream.launcher".equals(pkg)
+        String selfPackage = service == null ? "" : service.getPackageName();
+        if (!selfPackage.isEmpty() && selfPackage.equals(pkg)
                 && (lower.contains("mainactivity") || lower.isEmpty())) {
             return "system_navigation:" + (cls.isEmpty() ? pkg : pkg + "/" + cls);
         }
