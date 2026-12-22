@@ -13,6 +13,7 @@ import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.util.Log;
 
 import androidx.annotation.Nullable;
@@ -39,6 +40,7 @@ public final class LiveSessionService extends Service {
 
     private LiveScreenSource screenSource;
     private LiveAgentSession session;
+    private PowerManager.WakeLock screenWakeLock;
     private boolean foregroundStarted;
 
     static void start(Context context, int resultCode, Intent data) {
@@ -156,6 +158,9 @@ public final class LiveSessionService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        // Keep the display awake for the whole live session, not only while a turn
+        // is running: the 30s system screen timeout would otherwise end capture.
+        acquireScreenWakeLock();
         // If a previous live session survived a weird restart, end it cleanly first.
         LiveAgentSession old = LiveAgentSession.current();
         if (old != null && old.isRunning()) {
@@ -249,6 +254,35 @@ public final class LiveSessionService extends Service {
         }
     }
 
+    private void acquireScreenWakeLock() {
+        try {
+            PowerManager.WakeLock held = screenWakeLock;
+            if (held != null && held.isHeld()) return;
+            PowerManager power = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (power == null) return;
+            PowerManager.WakeLock lock = power.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "PrismDive:live-screen");
+            lock.setReferenceCounted(false);
+            lock.acquire();
+            screenWakeLock = lock;
+            Log.i(TAG, "screen wake lock acquired");
+        } catch (Throwable error) {
+            Log.w(TAG, "Unable to hold screen wake lock", error);
+        }
+    }
+
+    private void releaseScreenWakeLock() {
+        PowerManager.WakeLock lock = screenWakeLock;
+        screenWakeLock = null;
+        if (lock == null) return;
+        try {
+            if (lock.isHeld()) lock.release();
+            Log.i(TAG, "screen wake lock released");
+        } catch (Throwable error) {
+            Log.w(TAG, "Unable to release screen wake lock", error);
+        }
+    }
+
     private Notification buildNotification(String label) {
         Intent open = new Intent(this, LiveSessionService.class).setAction(ACTION_OPEN);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
@@ -313,6 +347,7 @@ public final class LiveSessionService extends Service {
         if (s != null) {
             s.onServiceDestroyed();
         }
+        releaseScreenWakeLock();
         if (foregroundStarted) {
             try {
                 stopForeground(STOP_FOREGROUND_REMOVE);
