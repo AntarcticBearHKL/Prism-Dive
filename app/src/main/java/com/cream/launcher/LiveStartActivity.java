@@ -160,7 +160,7 @@ public final class LiveStartActivity extends Activity {
         input.setTextColor(getColor(R.color.ink));
         input.setHintTextColor(getColor(R.color.faint));
         LiveAgentConfig.Config current = LiveAgentConfig.resolve(this);
-        if (current.available()) input.setText(current.apiKey);
+        if (current.hasKey()) input.setText(current.apiKey);
         FrameLayout box = new FrameLayout(this);
         int pad = dp(20);
         box.setPadding(pad, dp(6), pad, 0);
@@ -168,7 +168,7 @@ public final class LiveStartActivity extends Activity {
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
                 .setTitle(continueToLive ? "连接 OpenCode Go" : "OpenCode Go Key")
-                .setMessage("实时接管使用 Qwen4 Max（OpenCode Go）。粘贴 OpenCode Go API Key，仅保存在本机。")
+                .setMessage("实时接管使用 OpenCode Go 模型。粘贴 OpenCode Go API Key，仅保存在本机。")
                 .setView(box)
                 .setPositiveButton(continueToLive ? "保存并启动" : "保存", (dialog, which) -> {
                     String key = input.getText() == null ? "" : input.getText().toString().trim();
@@ -180,7 +180,7 @@ public final class LiveStartActivity extends Activity {
                     LiveAgentConfig.saveKey(this, key);
                     LiveAgentSession.reloadConfigFromPrefs();
                     if (!continueToLive) {
-                        Toast.makeText(this, "已保存，实时接管将使用 Qwen4 Max", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "已保存，实时接管将使用 OpenCode Go 模型", Toast.LENGTH_SHORT).show();
                         finish();
                     } else {
                         if (statusView != null) {

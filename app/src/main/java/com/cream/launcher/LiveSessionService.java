@@ -324,10 +324,12 @@ public final class LiveSessionService extends Service {
         Intent stop = new Intent(this, LiveSessionService.class).setAction(ACTION_STOP);
         PendingIntent stopPending = PendingIntent.getService(this, 8828, stop, flags);
         String state = label == null || label.isEmpty() ? "正在看屏" : label;
+        LiveAgentConfig.Config cfg = LiveAgentConfig.resolve(this);
+        String model = cfg.hasModel() ? cfg.modelLabel : "实时模型";
         return new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_report_proactive)
                 .setContentTitle("PRISM DIVE · 实时接管中")
-                .setContentText("棱跃 · " + state + " · Qwen4 Max")
+                .setContentText("棱跃 · " + state + " · " + model)
                 .setContentIntent(openPending)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)

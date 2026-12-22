@@ -26,15 +26,15 @@ import okhttp3.WebSocketListener;
 import okio.BufferedSource;
 
 /**
- * Transport for Qwen4 Max on OpenCode Go.
+ * Model-agnostic transport for OpenCode Go chat/vision models.
  *
  * <p>Normal turns ride a persistent Responses WebSocket
  * ({@code wss://opencode.ai/inference/go/openai/v1/responses}), which streams
  * text deltas and supports an in-flight {@code response.interrupt}. When the
  * socket cannot connect, rejects the translated request, or drops before
- * producing text, the same turn transparently falls back to Qwen4 Max's
- * native OpenCode Go path: streaming Anthropic Messages with thinking
- * disabled for low latency. Both transports deliver complete lines as soon
+ * producing text, the same turn transparently falls back to OpenCode Go's
+ * Anthropic Messages-compatible path with thinking disabled for low latency.
+ * Both transports deliver complete lines as soon
  * as a newline arrives, so the DSL executes while the model is still typing.</p>
  */
 final class LiveModelClient {
@@ -231,9 +231,9 @@ final class LiveModelClient {
         queuedFlushRunnable = null;
 
         if (data.thinking) {
-            // Qwen4 Max's native Messages path exposes reasoning blocks as
-            // thinking_delta SSE events, so opted-in thinking turns go straight
-            // there. Default turns (thinking=false) keep the fast WebSocket path.
+            // The Messages path exposes reasoning blocks as thinking_delta SSE
+            // events, so opted-in thinking turns go straight there. Default turns
+            // (thinking=false) keep the fast WebSocket path.
             startHttpFallback(data);
             return;
         }
@@ -459,8 +459,8 @@ final class LiveModelClient {
         input.put(new JSONObject().put("role", "user").put("content", content));
         frame.put("input", input);
         frame.put("max_output_tokens", Math.max(32, Math.min(4096, data.maxTokens)));
-        // Qwen4 Max on OpenCode Go: reasoning.effort "none" disables thinking for fast
-        // interactive turns. The HTTP fallback has its own thinking-disabled variant.
+        // Reasoning-aware OpenCode Go models accept effort "none" to disable thinking
+        // for fast interactive turns. The HTTP fallback has its own thinking-disabled variant.
         frame.put("reasoning", new JSONObject().put("effort", "none"));
         return frame;
     }
@@ -960,7 +960,7 @@ final class LiveModelClient {
         JSONObject body = new JSONObject();
         body.put("model", data.modelId);
         if (data.thinking) {
-            // Thinking-visible turns: Qwen4 Max streams unsigned thinking_delta
+            // Thinking-visible turns: the Messages path streams unsigned thinking_delta
             // blocks before the DSL text. Variant 0 caps reasoning with a small
             // budget (512 tokens) so on-screen thinking stays snappy instead of
             // running the default 131k budget; variant 1 falls back to the SDK's

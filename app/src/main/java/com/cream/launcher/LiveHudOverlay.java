@@ -779,6 +779,26 @@ final class LiveHudOverlay {
             }
             View collapse = root.findViewById(R.id.live_panel_collapse);
             if (collapse != null) collapse.setOnClickListener(v -> collapseToCapsule());
+            View modelView = root.findViewById(R.id.live_panel_model);
+            if (modelView != null) modelView.setOnClickListener(v -> toggleModelPicker());
+            View presetKimi = root.findViewById(R.id.live_model_preset_kimi);
+            if (presetKimi != null) presetKimi.setOnClickListener(v -> applyModel("kimi-k3.2-flash"));
+            View presetQwen = root.findViewById(R.id.live_model_preset_qwen);
+            if (presetQwen != null) presetQwen.setOnClickListener(v -> applyModel("qwen4-max"));
+            View saveModel = root.findViewById(R.id.live_model_custom_save);
+            if (saveModel != null) saveModel.setOnClickListener(v -> applyCustomModel());
+            EditText modelInput = root.findViewById(R.id.live_model_custom_input);
+            if (modelInput != null) {
+                modelInput.setOnEditorActionListener((v, actionId, event) -> {
+                    if (actionId == EditorInfo.IME_ACTION_DONE
+                            || (event != null && event.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER
+                            && event.getAction() == android.view.KeyEvent.ACTION_DOWN)) {
+                        applyCustomModel();
+                        return true;
+                    }
+                    return false;
+                });
+            }
             View drive = root.findViewById(R.id.live_chip_drive);
             if (drive != null) drive.setOnClickListener(v -> {
                 LiveAgentSession s = LiveAgentSession.current();
@@ -875,6 +895,88 @@ final class LiveHudOverlay {
         }
     }
 
+    private static boolean isPresetModel(String modelId) {
+        if (modelId == null) return false;
+        for (String preset : LiveAgentConfig.PRESET_MODEL_IDS) {
+            if (preset.equals(modelId)) return true;
+        }
+        return false;
+    }
+
+    private static void toggleModelPicker() {
+        if (panel == null) return;
+        View picker = panel.findViewById(R.id.live_model_picker);
+        if (picker == null) return;
+        boolean show = picker.getVisibility() != View.VISIBLE;
+        picker.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) {
+            LiveAgentSession session = LiveAgentSession.current();
+            String current = session == null ? "" : session.currentModelId();
+            EditText input = panel.findViewById(R.id.live_model_custom_input);
+            if (input != null && !current.isEmpty() && !isPresetModel(current)) {
+                input.setText(current);
+                input.setSelection(input.length());
+            }
+            TextView hint = panel.findViewById(R.id.live_model_picker_hint);
+            if (hint != null) {
+                hint.setText("切换后下一轮生效；仅支持可接收图片的 OpenCode Go 模型");
+                hint.setTextColor(service.getColor(R.color.muted));
+            }
+            refreshModelPickerState();
+            panel.post(LiveHudOverlay::applyPanelHeightCap);
+        }
+    }
+
+    private static void applyCustomModel() {
+        if (panel == null) return;
+        EditText input = panel.findViewById(R.id.live_model_custom_input);
+        String raw = input == null || input.getText() == null ? "" : input.getText().toString().trim();
+        String normalized = LiveAgentConfig.normalizeModel(raw);
+        TextView hint = panel.findViewById(R.id.live_model_picker_hint);
+        if (normalized.isEmpty()) {
+            if (hint != null) {
+                hint.setText("模型 ID 不能为空，且只能包含字母、数字、点、横线、下划线、斜杠或冒号");
+                hint.setTextColor(service.getColor(R.color.agent_error_text));
+            }
+            return;
+        }
+        applyModel(normalized);
+    }
+
+    private static void applyModel(String modelId) {
+        String normalized = LiveAgentConfig.normalizeModel(modelId);
+        if (normalized.isEmpty() || service == null) return;
+        LiveAgentConfig.setModel(service, normalized);
+        LiveAgentSession.reloadConfigFromPrefs();
+        if (panel != null) {
+            View picker = panel.findViewById(R.id.live_model_picker);
+            if (picker != null) picker.setVisibility(View.GONE);
+            EditText input = panel.findViewById(R.id.live_model_custom_input);
+            if (input != null) {
+                input.setText("");
+                input.clearFocus();
+            }
+            hideKeyboard(panel);
+            refreshStateNow();
+            panel.post(LiveHudOverlay::applyPanelHeightCap);
+        }
+    }
+
+    private static void refreshModelPickerState() {
+        if (panel == null || service == null) return;
+        LiveAgentSession session = LiveAgentSession.current();
+        String current = session == null ? "" : session.currentModelId();
+        styleModelPreset(panel, R.id.live_model_preset_kimi, "kimi-k3.2-flash".equals(current));
+        styleModelPreset(panel, R.id.live_model_preset_qwen, "qwen4-max".equals(current));
+    }
+
+    private static void styleModelPreset(View root, int id, boolean on) {
+        TextView chip = root.findViewById(id);
+        if (chip == null) return;
+        chip.setBackgroundResource(on ? R.drawable.live_chip_on_bg : R.drawable.live_chip_bg);
+        chip.setTextColor(service.getColor(on ? R.color.cream : R.color.ink_soft));
+    }
+
     /** HUD controls stay silent even when system touch/click sounds are enabled. */
     private static void disableSoundEffects(View view) {
         if (view == null) return;
@@ -920,6 +1022,10 @@ final class LiveHudOverlay {
 
     private static void removePanelWindow() {
         hideKeyboard(panel);
+        if (panel != null) {
+            View picker = panel.findViewById(R.id.live_model_picker);
+            if (picker != null) picker.setVisibility(View.GONE);
+        }
         if (!panelAdded) return;
         try {
             if (panel != null) {
@@ -997,6 +1103,7 @@ final class LiveHudOverlay {
 
         setText(panel, R.id.live_panel_title, "棱跃 · " + session.statusLabel());
         setText(panel, R.id.live_panel_model, session.modelLine());
+        refreshModelPickerState();
         setText(panel, R.id.live_panel_latency, session.latencyLabel());
         setText(panel, R.id.live_panel_context, session.contextLine());
 
@@ -1051,8 +1158,7 @@ final class LiveHudOverlay {
         }
         View config = panel.findViewById(R.id.live_btn_config);
         if (config != null) {
-            config.setVisibility(session.needsKey() || !TextUtils.isEmpty(errorText)
-                    ? View.VISIBLE : View.GONE);
+            config.setVisibility(session.needsKey() ? View.VISIBLE : View.GONE);
         }
 
         View approval = panel.findViewById(R.id.live_panel_approval);

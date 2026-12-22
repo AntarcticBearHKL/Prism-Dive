@@ -429,7 +429,8 @@ public final class AgentRun {
         resumeWanted = false;
         stoppedByUser = false;
         state = STATE_IDLE;
-        emitNotice("LIVE", "实时接管已开始 · Qwen4 Max · OpenCode Go");
+        String liveModel = LiveAgentConfig.resolve(context).displayName();
+        emitNotice("LIVE", "实时接管已开始 · " + liveModel);
     }
 
     public synchronized void retitle(String newTitle) {

@@ -12,11 +12,15 @@ import java.util.Locale;
 /**
  * Resolves the real-time model runtime for PRISM DIVE live sessions.
  *
- * <p>The live agent is pinned to OpenCode Go's Qwen4 Max by default. API keys
- * are reused from (in order) a dedicated live key, any configured OpenCode Go
- * provider entry, the legacy Cream/OpenCode key, or a matching enabled
- * provider. This keeps existing provider settings usable without forcing the
- * user to reconfigure their normal chat model.</p>
+ * <p>The model is intentionally not tied to a single model id: it comes from
+ * the explicit live preference, then from a configured OpenCode Go provider
+ * (enabled/active model), then from the active OpenCode Go LLM provider. Any
+ * model id exposed by OpenCode Go that accepts image input can be used through
+ * the same Responses / Anthropic Messages transport.</p>
+ *
+ * <p>API keys are reused from (in order) a dedicated live key, any configured
+ * OpenCode Go provider entry, the legacy Cream/OpenCode key, or a matching
+ * enabled provider.</p>
  */
 final class LiveAgentConfig {
     static final String PREFS = "prism_live_agent";
@@ -31,28 +35,41 @@ final class LiveAgentConfig {
     static final int MODE_DRIVE = 0;
     static final int MODE_GUIDE = 1;
 
-    static final String DEFAULT_MODEL = "qwen4-max";
-    static final String MODEL_LABEL = "Qwen4 Max";
     static final String PROVIDER_LABEL = "OpenCode Go";
     static final String WS_URL = "wss://opencode.ai/inference/go/openai/v1/responses";
     static final String RESPONSES_HTTP_URL = "https://opencode.ai/inference/go/openai/v1/responses";
     static final String ANTHROPIC_URL = "https://opencode.ai/inference/go/anthropic/v1/messages";
 
+    /** Suggested models shown in the HUD picker; any OpenCode Go model id can be entered manually. */
+    static final String[] PRESET_MODEL_IDS = {
+            "kimi-k3.2-flash", "qwen4-max"
+    };
+
     static final class Config {
         String apiKey = "";
         String keySource = "";
-        String modelId = DEFAULT_MODEL;
-        String modelLabel = MODEL_LABEL;
+        String modelId = "";
+        String modelLabel = "";
+        String providerLabel = PROVIDER_LABEL;
         String wsUrl = WS_URL;
         String anthropicUrl = ANTHROPIC_URL;
         String effort = "none";
 
+        boolean hasKey() {
+            return !TextUtils.isEmpty(apiKey);
+        }
+
+        boolean hasModel() {
+            return !TextUtils.isEmpty(modelId);
+        }
+
         boolean available() {
-            return !TextUtils.isEmpty(apiKey) && !TextUtils.isEmpty(modelId);
+            return hasKey() && hasModel();
         }
 
         String displayName() {
-            return modelLabel + " · " + PROVIDER_LABEL;
+            if (!hasModel()) return "未选择模型 · " + providerLabel;
+            return modelLabel + " · " + providerLabel;
         }
     }
 
@@ -69,8 +86,12 @@ final class LiveAgentConfig {
         Context app = context.getApplicationContext();
         ProviderStore.init(app);
         SharedPreferences prefs = prefs(app);
-        config.modelId = sanitizeModel(prefs.getString(PREF_MODEL, DEFAULT_MODEL));
-        config.modelLabel = DEFAULT_MODEL.equals(config.modelId) ? MODEL_LABEL : config.modelId;
+
+        String model = normalizeModel(prefs.getString(PREF_MODEL, ""));
+        if (model.isEmpty()) model = modelFromProviderState(app);
+        if (model.isEmpty()) model = modelFromActiveGo(app);
+        config.modelId = model;
+        config.modelLabel = model.isEmpty() ? "" : modelLabel(model);
 
         String explicit = clean(prefs.getString(PREF_KEY, ""));
         if (!explicit.isEmpty()) {
@@ -112,12 +133,48 @@ final class LiveAgentConfig {
 
     static void setModel(Context context, String modelId) {
         if (context == null) return;
-        String value = sanitizeModel(modelId);
-        prefs(context).edit().putString(PREF_MODEL, value).apply();
+        String value = normalizeModel(modelId);
+        SharedPreferences.Editor editor = prefs(context).edit();
+        if (value.isEmpty()) editor.remove(PREF_MODEL);
+        else editor.putString(PREF_MODEL, value);
+        editor.apply();
     }
 
     static boolean hasKey(Context context) {
-        return resolve(context).available();
+        return resolve(context).hasKey();
+    }
+
+    static boolean hasModel(Context context) {
+        return resolve(context).hasModel();
+    }
+
+    static String modelLabel(String modelId) {
+        String id = normalizeModel(modelId);
+        if (id.isEmpty()) return "";
+        switch (id.toLowerCase(Locale.ROOT)) {
+            case "kimi-k3.2-flash":
+                return "Kimi K3.2 Flash";
+            case "qwen4-max":
+                return "Qwen4 Max";
+            case "kimi-k3.1-pro":
+                return "Kimi K3.1 Pro";
+            case "kimi-k3.1-pro-fast":
+                return "Kimi K3.1 Pro Fast";
+            case "kimi-k3":
+                return "Kimi K3";
+            case "glm-5.3":
+                return "GLM-5.3";
+            case "minimax-m3":
+                return "MiniMax-M3";
+            case "deepseek-v4.1-flash":
+                return "DeepSeek V4.1 Flash";
+            case "gpt-6-luna":
+                return "GPT-6 Luna";
+            case "claude-haiku-5-5":
+                return "Claude Haiku 5.5";
+            default:
+                return id;
+        }
     }
 
     static String masking(String key) {
@@ -126,10 +183,57 @@ final class LiveAgentConfig {
         return value.substring(0, 4) + "…" + value.substring(value.length() - 4);
     }
 
-    private static String sanitizeModel(String value) {
+    static String normalizeModel(String value) {
         String model = clean(value);
-        if (model.isEmpty() || !model.matches("[A-Za-z0-9._\\-/]+")) return DEFAULT_MODEL;
+        if (model.isEmpty() || !model.matches("[A-Za-z0-9._\\-/:]+")) return "";
         return model;
+    }
+
+    private static String modelFromProviderState(Context context) {
+        JSONObject state = ProviderStore.loadState(context, ProviderStore.MODE_LLM);
+        if (state == null) return "";
+        JSONArray providers = state.optJSONArray("providers");
+        if (providers == null) return "";
+        String firstAnyGo = "";
+        for (int i = 0; i < providers.length(); i += 1) {
+            JSONObject provider = providers.optJSONObject(i);
+            if (provider == null || !isGoProvider(provider)) continue;
+            String active = normalizeModel(provider.optString("_activeModelId", ""));
+            String enabledModel = "";
+            String firstModel = "";
+            JSONArray models = provider.optJSONArray("models");
+            if (models != null) {
+                for (int j = 0; j < models.length(); j += 1) {
+                    JSONObject model = models.optJSONObject(j);
+                    if (model == null) continue;
+                    String id = normalizeModel(model.optString("id", ""));
+                    if (id.isEmpty()) continue;
+                    if (firstModel.isEmpty()) firstModel = id;
+                    if (enabledModel.isEmpty() && model.optBoolean("enabled", false)) enabledModel = id;
+                }
+            }
+            boolean enabled = provider.optBoolean("enabled", false);
+            if (enabled && !enabledModel.isEmpty()) return enabledModel;
+            if (enabled && !active.isEmpty()) return active;
+            if (firstAnyGo.isEmpty()) {
+                if (!active.isEmpty()) firstAnyGo = active;
+                else if (!enabledModel.isEmpty()) firstAnyGo = enabledModel;
+                else if (!firstModel.isEmpty()) firstAnyGo = firstModel;
+            }
+        }
+        return firstAnyGo;
+    }
+
+    private static String modelFromActiveGo(Context context) {
+        ProviderStore.Config active = ProviderStore.active(context, ProviderStore.MODE_LLM);
+        if (active == null) return "";
+        String base = active.baseURL == null ? "" : active.baseURL.toLowerCase(Locale.ROOT);
+        String provider = ((active.providerId == null ? "" : active.providerId) + " "
+                + (active.providerName == null ? "" : active.providerName)).toLowerCase(Locale.ROOT);
+        if (base.contains("opencode.ai") || provider.contains("opencode")) {
+            return normalizeModel(active.modelId);
+        }
+        return "";
     }
 
     private static String keyFromProviderState(Context context) {

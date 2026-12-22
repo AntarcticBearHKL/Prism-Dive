@@ -59,9 +59,13 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
+                android:clickable="true"
+                android:ellipsize="end"
                 android:fontFamily="@font/alibaba_puhuiti"
+                android:paddingTop="2dp"
+                android:paddingBottom="2dp"
                 android:singleLine="true"
-                android:text="Qwen4 Max · OpenCode Go"
+                android:text="实时模型 · 点此选择"
                 android:textColor="@color/muted"
                 android:textSize="13sp" />
         </LinearLayout>
@@ -92,6 +96,119 @@
             android:text="收起"
             android:textColor="@color/accent"
             android:textSize="14sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/live_model_picker"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/live_chip_bg"
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/alibaba_puhuiti_bold"
+            android:text="选择实时模型（OpenCode Go）"
+            android:textColor="@color/ink_soft"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/live_model_preset_kimi"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/live_chip_bg"
+                android:clickable="true"
+                android:fontFamily="@font/alibaba_puhuiti"
+                android:paddingStart="14dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="8dp"
+                android:singleLine="true"
+                android:text="Kimi K3.2 Flash"
+                android:textColor="@color/ink_soft"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/live_model_preset_qwen"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:background="@drawable/live_chip_bg"
+                android:clickable="true"
+                android:fontFamily="@font/alibaba_puhuiti"
+                android:paddingStart="14dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="8dp"
+                android:singleLine="true"
+                android:text="Qwen4 Max"
+                android:textColor="@color/ink_soft"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/live_model_custom_input"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="@drawable/live_input_bg"
+                android:fontFamily="@font/alibaba_puhuiti"
+                android:hint="其他模型 ID（如 kimi-k3.2-flash）"
+                android:imeOptions="actionDone"
+                android:importantForAutofill="no"
+                android:inputType="text"
+                android:maxLines="1"
+                android:paddingStart="12dp"
+                android:paddingEnd="10dp"
+                android:singleLine="true"
+                android:textColor="@color/ink"
+                android:textColorHint="@color/faint"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/live_model_custom_save"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/live_chip_on_bg"
+                android:clickable="true"
+                android:fontFamily="@font/alibaba_puhuiti_bold"
+                android:paddingStart="15dp"
+                android:paddingTop="10dp"
+                android:paddingEnd="15dp"
+                android:paddingBottom="10dp"
+                android:singleLine="true"
+                android:text="应用"
+                android:textColor="@color/cream"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/live_model_picker_hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:fontFamily="@font/alibaba_puhuiti"
+            android:text="切换后下一轮生效；仅支持可接收图片的 OpenCode Go 模型"
+            android:textColor="@color/muted"
+            android:textSize="11sp" />
     </LinearLayout>
 
     <TextView

@@ -74,7 +74,9 @@ final class LiveAgentSession {
 
     static void reloadConfigFromPrefs() {
         LiveAgentSession s = current;
-        if (s != null) s.main.post(s::reloadConfig);
+        if (s == null) return;
+        if (Looper.myLooper() == Looper.getMainLooper()) s.reloadConfig();
+        else s.main.post(s::reloadConfig);
     }
 
     static void onAccessibilityConnected() {
@@ -316,15 +318,20 @@ final class LiveAgentSession {
         mirror = runtime.getOrCreateRun(taskId, "");
         mirror.beginLiveMirror("");
         mirror.appendLiveCompanion(companionText);
-        if (!config.available()) {
-            errorText = "未找到 OpenCode Go API Key。点「填写 Key」粘贴 Key，即可接入 Qwen4 Max。";
+        if (!config.hasKey()) {
+            errorText = "未找到 OpenCode Go API Key。点「填写 Key」粘贴 Key，即可接入 OpenCode Go。";
             statusDetail = "等待填写 OpenCode Go Key";
             uiState = UI_ERROR;
+        } else if (!config.hasModel()) {
+            errorText = noModelMessage();
+            statusDetail = "等待选择实时模型";
+            uiState = UI_ERROR;
         } else {
-            statusDetail = "实时接管 · Qwen4 Max 已就绪";
+            statusDetail = "实时接管 · " + config.modelLabel + " 已就绪";
             uiState = UI_LISTENING;
         }
-        latencyLabel = config.available() ? "实时流 · 待命" : "未配置 Key";
+        latencyLabel = config.available() ? "实时流 · 待命"
+                : (config.hasKey() ? "未选择模型" : "未配置 Key");
         lastProactiveAt = System.currentTimeMillis();
         lastTurnEndAt = lastProactiveAt;
         lastProactiveEventRevision = -1;
@@ -374,25 +381,40 @@ final class LiveAgentSession {
 
     private void reloadConfig() {
         if (!active) return;
+        LiveAgentConfig.Config old = config;
         LiveAgentConfig.Config fresh = LiveAgentConfig.resolve(app);
-        String oldKey = config == null ? "" : config.apiKey;
-        boolean wasMissing = config == null || !config.available();
-        boolean keyChanged = !wasMissing && fresh.available() && !oldKey.equals(fresh.apiKey);
+        boolean oldAvailable = old != null && old.available();
+        boolean newAvailable = fresh.available();
+        boolean oldHasModel = old != null && old.hasModel();
+        String oldKey = old == null ? "" : old.apiKey;
+        String oldModel = old == null ? "" : old.modelId;
+        boolean keyChanged = oldAvailable && newAvailable && !oldKey.equals(fresh.apiKey);
+        boolean modelChanged = old != null && !oldModel.equals(fresh.modelId);
+        boolean becameAvailable = newAvailable && !oldAvailable;
         config = fresh;
-        if (fresh.available() && (wasMissing || keyChanged)) {
+        if (newAvailable && (becameAvailable || keyChanged || modelChanged)) {
             errorText = "";
             lastTransport = "";
             lastTtftMs = -1L;
             latencyLabel = "实时流 · 待命";
             if (uiState == UI_ERROR) uiState = UI_LISTENING;
-            statusDetail = wasMissing ? "Qwen4 Max 已接入 OpenCode Go · 听你说"
-                    : "Key 已更新 · Qwen4 Max 就绪";
-            companionText = wasMissing ? "Key 已接上，Qwen4 Max 准备好了。" : "Key 已更新，继续吧。";
-            if (!turnActive && modelClient != null) {
-                // Fresh transport state for the new credential: retry WebSocket from the start.
-                try {
-                    modelClient.close();
-                } catch (Throwable ignored) {
+            if (modelChanged && oldHasModel) {
+                statusDetail = "已切换模型 · " + fresh.modelLabel + " · 听你说";
+                companionText = "已切换到 " + fresh.modelLabel + "。";
+            } else if (becameAvailable) {
+                statusDetail = fresh.modelLabel + " 已接入 OpenCode Go · 听你说";
+                companionText = "已接上 " + fresh.modelLabel + "，准备好了。";
+            } else {
+                statusDetail = "Key 已更新 · " + fresh.modelLabel + " 就绪";
+                companionText = "Key 已更新，继续吧。";
+            }
+            if (keyChanged || modelChanged) {
+                if (turnActive || approvalPending) interruptTurnInternal("config_changed", true);
+                if (modelClient != null) {
+                    try {
+                        modelClient.close();
+                    } catch (Throwable ignored) {
+                    }
                 }
                 modelClient = new LiveModelClient(sessionId);
                 try {
@@ -401,14 +423,22 @@ final class LiveAgentSession {
                 }
             }
             notifyState();
-        } else if (!fresh.available()) {
-            errorText = "未找到 OpenCode Go API Key。点「填写 Key」粘贴 Key，即可接入 Qwen4 Max。";
+        } else if (!newAvailable) {
+            errorText = !fresh.hasKey() ? keyMissingMessage() : noModelMessage();
+            statusDetail = !fresh.hasKey() ? "等待填写 OpenCode Go Key" : "等待选择实时模型";
             uiState = UI_ERROR;
-            statusDetail = "等待填写 OpenCode Go Key";
             notifyState();
         } else {
             notifyState();
         }
+    }
+
+    private static String keyMissingMessage() {
+        return "未找到 OpenCode Go API Key。点「填写 Key」粘贴 Key，即可接入 OpenCode Go。";
+    }
+
+    private static String noModelMessage() {
+        return "未选择实时模型。点 HUD 的模型名称选择 Kimi K3.2 Flash / Qwen4 Max，或输入其他 OpenCode Go 模型 ID。";
     }
 
     void onServiceDestroyed() {
@@ -517,7 +547,7 @@ final class LiveAgentSession {
             case UI_ACTING: return "正在操作";
             case UI_APPROVAL: return "等你确认";
             case UI_PAUSED: return "已暂停";
-            case UI_ERROR: return needsKey() ? "待配置" : "连接异常";
+            case UI_ERROR: return needsConfig() ? "待配置" : "连接异常";
             case UI_CONNECTING:
             default: return "连接中";
         }
@@ -533,7 +563,19 @@ final class LiveAgentSession {
     }
 
     String modelLine() {
-        return config == null ? "Qwen4 Max · OpenCode Go" : config.displayName();
+        return config == null ? "未选择模型 · OpenCode Go" : config.displayName();
+    }
+
+    String currentModelId() {
+        return config == null ? "" : config.modelId;
+    }
+
+    private String modelName() {
+        return config != null && config.hasModel() ? config.modelLabel : "实时模型";
+    }
+
+    private String modelDisplayName() {
+        return config != null && config.hasModel() ? config.displayName() : "OpenCode Go 模型";
     }
 
     int getMode() {
@@ -553,6 +595,10 @@ final class LiveAgentSession {
     }
 
     boolean needsKey() {
+        return config == null || !config.hasKey();
+    }
+
+    boolean needsConfig() {
         return config == null || !config.available();
     }
 
@@ -609,7 +655,9 @@ final class LiveAgentSession {
     }
 
     String latencyLabel() {
-        if (config == null || !config.available()) return "未配置 Key";
+        if (config == null || !config.available()) {
+            return config != null && config.hasKey() ? "未选择模型" : "未配置 Key";
+        }
         if (lastTtftMs >= 0L) {
             String transport = lastTransport.isEmpty() ? "WS" : lastTransport;
             return transport + " · 首字 " + String.format(Locale.ROOT, "%.2fs", lastTtftMs / 1000f);
@@ -990,9 +1038,15 @@ final class LiveAgentSession {
         if (!config.available()) reloadConfig();
         if (!config.available()) {
             userText = text;
-            errorText = "未找到 OpenCode Go API Key。点「填写 Key」粘贴 Key，即可接入 Qwen4 Max。";
-            statusDetail = "等待填写 OpenCode Go Key";
-            companionText = "先点「填写 Key」接入 OpenCode Go 的 Qwen4 Max，我马上就能开始。";
+            if (!config.hasKey()) {
+                errorText = keyMissingMessage();
+                statusDetail = "等待填写 OpenCode Go Key";
+                companionText = "先点「填写 Key」接入 OpenCode Go，我马上就能开始。";
+            } else {
+                errorText = noModelMessage();
+                statusDetail = "等待选择实时模型";
+                companionText = "先点一下顶部的模型名称选一个模型，我马上就能开始。";
+            }
             uiState = UI_ERROR;
             notifyState();
             return;
@@ -1145,7 +1199,8 @@ final class LiveAgentSession {
         reloadConfig();
         if (!config.available()) {
             uiState = UI_ERROR;
-            statusDetail = "等待填写 OpenCode Go Key";
+            errorText = !config.hasKey() ? keyMissingMessage() : noModelMessage();
+            statusDetail = !config.hasKey() ? "等待填写 OpenCode Go Key" : "等待选择实时模型";
             notifyState();
             return;
         }
@@ -1335,7 +1390,7 @@ final class LiveAgentSession {
         final int capturedGen = gen;
         final boolean capturedProactive = turnProactive;
         final boolean capturedContinuation = turnContinuation;
-        final String instructions = LIVE_INSTRUCTIONS;
+        final String instructions = buildLiveInstructions();
         LiveAgentConfig.Config cfg = config;
         if (uiState == UI_OBSERVING) statusDetail = "陪伴观察中…";
         else if (capturedThinking) {
@@ -1444,7 +1499,7 @@ final class LiveAgentSession {
         updateCapturePolicy();
         notifyState();
         main.postDelayed(() -> {
-            if (active && !turnActive && uiState == UI_ERROR && !needsKey()) {
+            if (active && !turnActive && uiState == UI_ERROR && !needsConfig()) {
                 uiState = UI_LISTENING;
                 notifyState();
             }
@@ -1705,7 +1760,7 @@ final class LiveAgentSession {
             updateCapturePolicy();
             notifyState();
             main.postDelayed(() -> {
-                if (active && !turnActive && uiState == UI_ERROR && !needsKey()) {
+                if (active && !turnActive && uiState == UI_ERROR && !needsConfig()) {
                     uiState = screenInteractive && !ownUiForeground ? UI_LISTENING : UI_PAUSED;
                     notifyState();
                 }
@@ -2624,9 +2679,15 @@ final class LiveAgentSession {
 
     // ------------------------------------------------------------------ system instruction
 
-    private static final String LIVE_INSTRUCTIONS =
-            "你是「棱跃」（PRISM DIVE），运行在 Android 手机上的实时屏幕伙伴，模型是 OpenCode Go 的 Qwen4 Max。\n"
-            + "你会连续收到最新屏幕截图（0–1000 坐标）与无障碍树；你说的每一行都会被打字机式即时解析并执行，不等整段说完。\n"
+    private String buildLiveInstructions() {
+        String model = config == null || !config.hasModel()
+                ? "OpenCode Go 模型" : (config.modelLabel + "（" + config.modelId + "）");
+        return "你是「棱跃」（PRISM DIVE），运行在 Android 手机上的实时屏幕伙伴，当前接入 OpenCode Go 的 "
+                + model + "。\n" + LIVE_INSTRUCTIONS_BODY;
+    }
+
+    private static final String LIVE_INSTRUCTIONS_BODY =
+            "你会连续收到最新屏幕截图（0–1000 坐标）与无障碍树；你说的每一行都会被打字机式即时解析并执行，不等整段说完。\n"
             + "只输出紧凑命令，每行一条。不要 Markdown、代码围栏、编号、解释、JSON 或思考过程。\n"
             + "\n"
             + "【命令】\n"
