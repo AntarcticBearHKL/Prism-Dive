@@ -32,6 +32,11 @@ public final class LoadingDotsView extends View {
         gap = dp(7f);
     }
 
+    public void setDotColor(int color) {
+        paint.setColor(color);
+        invalidate();
+    }
+
     public void start() {
         if (animator != null) return;
         animator = ValueAnimator.ofFloat(0f, 1f);

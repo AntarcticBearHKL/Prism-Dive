@@ -49,6 +49,7 @@ final class AgentCommToolbox {
                 case "calendar_events": return calendarEvents(activity, args);
                 case "calendar_edit": return calendarEdit(activity, args);
                 case "list_notifications": return listNotifications(activity, args);
+                case "notification_history": return notificationHistory(activity, args);
                 case "notification_action": return notificationAction(activity, args);
                 case "send_notification": return sendNotification(activity, args);
                 default: return AgentToolbox.err("未知通信工具: " + name);
@@ -290,6 +291,39 @@ final class AgentCommToolbox {
         }
         return AgentToolbox.ok(array.length() + " 条通知",
                 new JSONObject().put("count", array.length()).put("notifications", array));
+    }
+
+    private static AgentToolbox.Result notificationHistory(Activity activity,
+                                                             JSONObject args) throws Exception {
+        String query = AgentToolbox.str(args, "query", "");
+        String pkg = AgentToolbox.str(args, "package", "");
+        int hours = Math.max(0, Math.min(24 * 365, args.optInt("hours", 24 * 7)));
+        int limit = Math.max(1, Math.min(500, args.optInt("limit", 100)));
+        long now = System.currentTimeMillis();
+        long from = hours == 0 ? 0L : now - hours * 60L * 60L * 1000L;
+        List<NotificationArchive.Row> rows = NotificationArchive.get(activity)
+                .query(query, pkg, from, now, limit);
+        SimpleDateFormat format = new SimpleDateFormat(
+                "MM-dd HH:mm", Locale.ENGLISH);
+        JSONArray array = new JSONArray();
+        for (NotificationArchive.Row row : rows) {
+            array.put(new JSONObject()
+                    .put("app", row.app)
+                    .put("package", row.packageName)
+                    .put("title", row.title)
+                    .put("body", row.body)
+                    .put("category", row.category)
+                    .put("number", row.number)
+                    .put("post_time", row.postTime)
+                    .put("post_time_text", format.format(new Date(row.postTime)))
+                    .put("captured_at", row.capturedAt)
+                    .put("key", row.key));
+        }
+        return AgentToolbox.ok(array.length() + " 条通知历史", new JSONObject()
+                .put("from", from)
+                .put("to", now)
+                .put("count", array.length())
+                .put("notifications", array));
     }
 
     private static AgentToolbox.Result notificationAction(Activity activity, JSONObject args) throws Exception {

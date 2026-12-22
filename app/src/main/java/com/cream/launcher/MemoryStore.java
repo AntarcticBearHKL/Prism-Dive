@@ -228,6 +228,14 @@ final class MemoryStore extends SQLiteOpenHelper {
         return out;
     }
 
+    synchronized void clearCalls() {
+        getWritableDatabase().delete("memory_calls", null, null);
+    }
+
+    synchronized void clearResolvedConflicts() {
+        getWritableDatabase().delete("conflicts", "status<>'open'", null);
+    }
+
     synchronized void insertConflict(Conflict conflict) {
         ContentValues values = conflictValues(conflict);
         getWritableDatabase().insertWithOnConflict(
@@ -305,6 +313,12 @@ final class MemoryStore extends SQLiteOpenHelper {
         getWritableDatabase().update("preference_candidates", values,
                 "status='pending' AND lower(attribute)=?",
                 new String[]{attribute.toLowerCase(Locale.ROOT)});
+    }
+
+    /** Removes pending questions produced by the old canned curiosity generator. */
+    synchronized int deletePendingCreamPreferences() {
+        return getWritableDatabase().delete("preference_candidates",
+                "status='pending' AND source='CREAM'", null);
     }
 
     private ContentValues preferenceValues(Preference preference) {

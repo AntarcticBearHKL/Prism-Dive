@@ -226,7 +226,7 @@ public final class ChinaHolidays {
             connection.setReadTimeout(8000);
             connection.setRequestProperty("Accept", "application/json");
             connection.setRequestProperty("User-Agent",
-                    "CreamLauncher/1.1 (Android; local calendar holiday cache)");
+                    "PrismDive/1.1 (Android; local calendar holiday cache)");
             int status = connection.getResponseCode();
             InputStream input = status >= 200 && status < 300
                     ? connection.getInputStream() : connection.getErrorStream();

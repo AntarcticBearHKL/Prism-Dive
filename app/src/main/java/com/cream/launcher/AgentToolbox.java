@@ -7,8 +7,8 @@ import android.app.AppOpsManager;
 import android.app.KeyguardManager;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.app.admin.DevicePolicyManager;
 import android.app.usage.UsageEvents;
+import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -60,10 +60,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -105,7 +109,6 @@ public final class AgentToolbox {
                 case "permission_manage": return permissionList(args);
                 case "observe_screen":
                 case "capture_screenshot":
-                case "latest_screenshot":
                 case "wait_for_text":
                 case "open_accessibility_settings":
                 case "tap_element":
@@ -117,7 +120,13 @@ public final class AgentToolbox {
                 case "swipe_point":
                     return AgentUiToolbox.run(activity, name, args);
                 case "device_status": return deviceStatus();
+                case "weather_now": return weatherNow();
+                case "weather_forecast": return weatherForecast(args);
+                case "app_usage": return appUsage(args);
+                case "usage_history": return usageHistory(args);
+                case "reminder": return reminder(args);
                 case "get_location": return getLocation(args);
+                case "location_history": return locationHistory(args);
                 case "clipboard": return clipboard(args);
                 case "play_glyph_sequence": return glyphSequence(args);
                 case "set_volume": return setVolume(args);
@@ -140,7 +149,12 @@ public final class AgentToolbox {
                 case "local_calendar":
                 case "diary":
                 case "ledger":
+                case "local_contacts":
                     return AgentLifeToolbox.run(activity, name, args);
+                case "photos":
+                    return AgentPhotoToolbox.run(activity, args);
+                case "workspace":
+                    return AgentWorkspaceToolbox.run(activity, args);
                 default:
                     if (name.startsWith("web_") || name.startsWith("fetch_")) {
                         return AgentWebToolbox.run(activity, name, args);
@@ -215,17 +229,13 @@ public final class AgentToolbox {
             tools.put(tool("capture_screenshot",
                     "把当前屏幕保存为 PNG，并附到本轮后续模型输入做视觉定位；新截图会替换旧截图。只在需要看图时调用，不要每步截图。",
                     new String[]{}, new JSONObject()));
-            tools.put(tool("latest_screenshot",
-                    "读取手机最近一张系统截图（用户自己按截图键截的图）并附到本轮模型输入。"
-                            + "用户说“看我刚截的图/这张截图”时优先用它，不要用 capture_screenshot 重新截屏。",
-                    new String[]{}, new JSONObject()));
             tools.put(tool("wait_for_text",
                     "等待屏幕出现指定文字或 contentDescription，返回匹配的 eid 和最新 UI 大纲。",
                     new String[]{"text"}, new JSONObject()
                             .put("text", p("string", "要等待的文字"))
                             .put("timeout_ms", p("integer", "最长等待 500-30000ms，默认 8000"))));
             tools.put(tool("open_accessibility_settings",
-                    "打开系统无障碍设置页，让用户启用 Cream 的屏幕服务。",
+                    "打开系统无障碍设置页，让用户启用棱跃的屏幕服务。",
                     new String[]{}, new JSONObject()));
             tools.put(tool("tap_element",
                     "按 eid 点击元素；优先使用，不要猜坐标。",
@@ -265,9 +275,34 @@ public final class AgentToolbox {
                             .put("duration_ms", p("integer", "80-3000，默认 300"))));
             tools.put(tool("device_status", "读取电量、存储、网络、屏幕、音量、勿扰、锁屏、媒体和闹钟。",
                     new String[]{}, new JSONObject()));
+            tools.put(tool("weather_now", "读取当前位置的当前天气：温度、体感、天气、湿度、风速、降水和日出日落。",
+                    new String[]{}, new JSONObject()));
+            tools.put(tool("weather_forecast", "读取当前位置未来几小时的逐小时天气，用于判断降雨、降温和出门建议。",
+                    new String[]{}, new JSONObject()
+                            .put("hours", p("integer", "1-48，默认 12"))));
+            tools.put(tool("app_usage", "读取今天或本周的屏幕时间、解锁次数和常用应用；需要 Usage Access 权限。",
+                    new String[]{"range"}, new JSONObject()
+                            .put("range", e("范围", "today", "week"))
+                            .put("top", p("integer", "常用应用数量 1-20，默认 5"))));
+            tools.put(tool("usage_history", "读取本地日统计：屏幕开/关时长、解锁次数和应用使用。",
+                    new String[]{}, new JSONObject()
+                            .put("day", p("string", "指定日期 yyyy-MM-dd；留空表示最近几天"))
+                            .put("days", p("integer", "天数 1-30，默认 1"))
+                            .put("top", p("integer", "每天返回的应用数 1-20，默认 8"))));
+            tools.put(tool("reminder", "创建、查看或取消内部提醒。和系统闹钟/计时器分开。",
+                    new String[]{"action"}, new JSONObject()
+                            .put("action", e("操作", "create", "list", "cancel"))
+                            .put("id", p("string", "提醒 id，cancel 用"))
+                            .put("title", p("string", "提醒标题，create 用"))
+                            .put("body", p("string", "提醒正文"))
+                            .put("at", p("string", "时间：HH:mm、yyyy-MM-dd HH:mm 或毫秒时间戳"))));
             tools.put(tool("get_location", "读取最后已知经纬度和地址。",
                     new String[]{}, new JSONObject()
                             .put("address", p("boolean", "是否反查地址"))));
+            tools.put(tool("location_history", "读取最近的位置点和移动路径，按时间排序，含精度和距离。",
+                    new String[]{}, new JSONObject()
+                            .put("hours", p("integer", "回看小时数 0-8760；0 表示全部，默认 24"))
+                            .put("limit", p("integer", "最多点数 1-1000，默认 500"))));
             tools.put(tool("clipboard", "读取或写入剪贴板。",
                     new String[]{"action"}, new JSONObject()
                             .put("action", e("操作", "read", "write"))
@@ -326,7 +361,7 @@ public final class AgentToolbox {
                     new String[]{}, new JSONObject()
                             .put("uri", p("string", "content:// 或 file:// 图片 URI"))
                             .put("color", p("string", "#RRGGBB"))));
-            tools.put(tool("lock_screen", "立即锁定屏幕（需设备管理员）。",
+            tools.put(tool("lock_screen", "立即锁定屏幕（需屏幕控制）。",
                     new String[]{}, new JSONObject()));
             tools.put(tool("web_search", "用 DuckDuckGo 搜索网页（失败自动切 Bing），返回标题、URL 和摘要。",
                     new String[]{"query"}, new JSONObject()
@@ -337,6 +372,17 @@ public final class AgentToolbox {
                     new String[]{"url"}, new JSONObject()
                             .put("url", p("string", "http/https URL"))
                             .put("max_length", p("integer", "最大字符数，默认 2000"))));
+            tools.put(tool("workspace",
+                    "棱跃私有工作区（应用内部 files/workspace）：完整权限创建文件夹、新建/读取/覆盖/追加/删除/移动/复制文件，无需系统存储权限或确认。路径都相对工作区根目录；用于生成 HTML、保存笔记、数据文件等。",
+                    new String[]{"action"}, new JSONObject()
+                            .put("action", e("操作", "list", "read", "write", "append",
+                                    "mkdir", "delete", "move", "copy"))
+                            .put("path", p("string", "文件或文件夹相对路径；list 省略表示根目录"))
+                            .put("query", p("string", "list 时按文件名筛选"))
+                            .put("content", p("string", "write/append 的 UTF-8 文本"))
+                            .put("from", p("string", "move/copy 源路径"))
+                            .put("to", p("string", "move/copy 目标路径"))
+                            .put("recursive", p("boolean", "删除非空目录时传 true"))));
             tools.put(tool("list_files", "列目录、搜索文件或查看下载。",
                     new String[]{}, new JSONObject()
                             .put("path", p("string", "目录路径；空表示存储根"))
@@ -426,9 +472,44 @@ public final class AgentToolbox {
                             .put("category", p("string", "收支类别：餐饮/交通/购物/居住/娱乐/医疗/其他支出，或工资/奖金/其他收入"))
                             .put("note", p("string", "备注"))
                             .put("month", p("string", "YYYY-MM；summary 用，默认本月"))));
+            tools.put(tool("local_contacts", "本地联系人：查看、搜索、添加、修改或删除联系人；"
+                            + "姓名或电话至少填一个。系统通讯录用 search_contacts，这里只管理棱跃自己的联系人。",
+                    new String[]{"action"}, new JSONObject()
+                            .put("action", e("操作", "list", "search", "add", "update", "remove"))
+                            .put("id", p("string", "联系人 id（update/remove 用）"))
+                            .put("query", p("string", "搜索姓名、电话、邮箱、公司或备注"))
+                            .put("name", p("string", "姓名"))
+                            .put("phone", p("string", "电话"))
+                            .put("email", p("string", "邮箱"))
+                            .put("company", p("string", "公司或关系"))
+                            .put("note", p("string", "备注"))
+                            .put("limit", p("integer", "返回数量上限，默认 50，最多 200"))));
+            tools.put(tool("photos", "本地照片库：索引 MediaStore 中的所有照片，保存文件名、拍摄时间、相册、"
+                            + "尺寸、位置和 AI 分析；新照片会自动发现并分析。"
+                            + "用户问照片、相册、某天拍了什么、找某类照片时先用它。",
+                    new String[]{"action"}, new JSONObject()
+                            .put("action", e("操作", "list", "names", "get", "sync",
+                                    "analyze", "stats", "permission"))
+                            .put("id", p("integer", "照片 MediaStore id（get/analyze 用）"))
+                            .put("name", p("string", "照片文件名（get 用）"))
+                            .put("query", p("string", "搜索文件名、相册、分析文本或标签"))
+                            .put("bucket", p("string", "相册名，例如 Camera"))
+                            .put("from", p("string", "起始日期 YYYY-MM-DD"))
+                            .put("to", p("string", "结束日期 YYYY-MM-DD"))
+                            .put("limit", p("integer", "数量上限；list 默认 30，names 默认 200"))
+                            .put("offset", p("integer", "分页偏移，默认 0"))
+                            .put("include_skipped", p("boolean", "analyze 时也分析首次建库跳过的老照片"))
+                            .put("retry_errors", p("boolean", "analyze 时重试失败的照片，默认 true"))));
             tools.put(tool("list_notifications", "列出当前通知，含可回复通知。",
                     new String[]{}, new JSONObject()
                             .put("filter", e("过滤", "all", "repliable"))));
+            tools.put(tool("notification_history",
+                    "查询所有已记录的通知历史，按应用、标题、正文或包名筛选，含发布时间。",
+                    new String[]{}, new JSONObject()
+                            .put("query", p("string", "关键词，匹配应用/包名/标题/正文"))
+                            .put("package", p("string", "精确包名，可选"))
+                            .put("hours", p("integer", "回看小时数 0-8760；0 表示全部，默认 168"))
+                            .put("limit", p("integer", "最多条数 1-500，默认 100"))));
             tools.put(tool("notification_action", "回复、忽略或执行通知 action。",
                     new String[]{"key", "action"}, new JSONObject()
                             .put("key", p("string", "通知 key"))
@@ -678,6 +759,353 @@ public final class AgentToolbox {
         } catch (Throwable ignored) {
         }
         return ok("设备状态", data);
+    }
+
+    private Result weatherNow() throws Exception {
+        WeatherClient.Weather weather = WeatherClient.fetch(activity);
+        if (weather == null) {
+            return err("无法获取天气：请检查定位权限、定位服务和网络。");
+        }
+        JSONObject data = new JSONObject()
+                .put("temperature", weather.temperature)
+                .put("condition", weather.condition)
+                .put("location", weather.location)
+                .put("code", weather.code)
+                .put("fetched_at", weather.fetchedAt);
+        JSONArray hours = new JSONArray();
+        if (weather.hours != null) {
+            for (int i = 0; i < weather.hours.size() && i < 4; i++) {
+                WeatherClient.Hour hour = weather.hours.get(i);
+                hours.put(new JSONObject()
+                        .put("time", hour.time)
+                        .put("temperature", hour.temperature)
+                        .put("condition", hour.condition)
+                        .put("code", hour.code));
+            }
+        }
+        data.put("next_hours", hours);
+        return ok("当前 " + weather.location + " " + weather.temperature
+                + " " + weather.condition, data);
+    }
+
+    private Result weatherForecast(JSONObject args) throws Exception {
+        WeatherClient.Weather weather = WeatherClient.fetch(activity);
+        if (weather == null) {
+            return err("无法获取天气：请检查定位权限、定位服务和网络。");
+        }
+        int limit = Math.max(1, Math.min(48, args.optInt("hours", 12)));
+        JSONArray hours = new JSONArray();
+        if (weather.hours != null) {
+            for (int i = 0; i < weather.hours.size() && hours.length() < limit; i++) {
+                WeatherClient.Hour hour = weather.hours.get(i);
+                hours.put(new JSONObject()
+                        .put("time", hour.time)
+                        .put("temperature", hour.temperature)
+                        .put("condition", hour.condition)
+                        .put("code", hour.code));
+            }
+        }
+        JSONObject data = new JSONObject()
+                .put("location", weather.location)
+                .put("hourly", hours)
+                .put("fetched_at", weather.fetchedAt);
+        return ok(weather.location + " 未来 " + hours.length() + " 小时天气", data);
+    }
+
+    private Result usageHistory(JSONObject args) throws Exception {
+        boolean live = UsageArchive.hasUsageAccess(activity);
+        UsageArchive archive = UsageArchive.get(activity);
+        if (live) archive.syncNow();
+        String dayArg = str(args, "day", "").trim();
+        int days = Math.max(1, Math.min(30, args.optInt("days", 1)));
+        int top = Math.max(1, Math.min(20, args.optInt("top", 8)));
+        archive.refreshLauncherDays(days);
+        Map<String, UsageArchive.LauncherDay> launcher = new HashMap<>();
+        for (UsageArchive.LauncherDay value : archive.launcherDays(days)) {
+            launcher.put(value.date, value);
+        }
+        List<UsageArchive.DayDevice> devices = new ArrayList<>();
+        if (!dayArg.isEmpty()) {
+            UsageArchive.DayDevice day = archive.day(dayArg);
+            if (day != null) devices.add(day);
+        } else {
+            devices = archive.days(days);
+        }
+        JSONArray array = new JSONArray();
+        long totalScreen = 0L;
+        int totalUnlocks = 0;
+        long totalCream = 0L;
+        int totalSessions = 0;
+        java.util.Set<String> dates = new java.util.LinkedHashSet<>();
+        if (!dayArg.isEmpty()) {
+            if (launcher.containsKey(dayArg)) dates.add(dayArg);
+            if (devices.isEmpty()) {
+                // A requested day has no system row; keep only its Cream fallback.
+            } else {
+                dates.add(dayArg);
+            }
+        } else {
+            for (UsageArchive.DayDevice day : devices) dates.add(day.date);
+            if (devices.isEmpty()) dates.addAll(launcher.keySet());
+            else dates.addAll(launcher.keySet());
+        }
+        for (String date : dates) {
+            UsageArchive.DayDevice device = null;
+            for (UsageArchive.DayDevice candidate : devices) {
+                if (candidate.date.equals(date)) {
+                    device = candidate;
+                    break;
+                }
+            }
+            UsageArchive.LauncherDay cream = launcher.get(date);
+            long screen = device == null ? 0L : device.screenOnMs;
+            int unlocks = device == null ? 0 : device.unlocks;
+            long creamMs = cream == null ? 0L : cream.openMs;
+            int sessions = cream == null ? 0 : cream.sessions;
+            totalScreen += screen;
+            totalUnlocks += unlocks;
+            totalCream += creamMs;
+            totalSessions += sessions;
+            JSONArray apps = new JSONArray();
+            if (device != null) {
+                for (UsageArchive.AppUsage app : archive.topApps(dayArg.isEmpty()
+                        ? date : device.date, top)) {
+                    apps.put(new JSONObject()
+                            .put("app", app.app)
+                            .put("package", app.packageName)
+                            .put("minutes", app.foregroundMs / 60_000L)
+                            .put("opens", app.openCount)
+                            .put("first_used", app.firstUsed)
+                            .put("last_used", app.lastUsed));
+                }
+            }
+            array.put(new JSONObject()
+                    .put("date", date)
+                    .put("source", device == null ? "cream" : "system")
+                    .put("screen_on_minutes", screen / 60_000L)
+                    .put("screen_on_count", device == null ? 0 : device.screenOnCount)
+                    .put("unlocks", unlocks)
+                    .put("cream_open_minutes", creamMs / 60_000L)
+                    .put("cream_sessions", sessions)
+                    .put("top_apps", apps));
+        }
+        JSONObject data = new JSONObject()
+                .put("usage_access", live)
+                .put("source", live && !devices.isEmpty() ? "system" : "cream")
+                .put("days", array)
+                .put("total_screen_on_minutes", totalScreen / 60_000L)
+                .put("total_unlocks", totalUnlocks)
+                .put("total_cream_open_minutes", totalCream / 60_000L)
+                .put("total_cream_sessions", totalSessions);
+        String summary;
+        if (array.length() == 0) {
+            summary = live ? "还没有日统计数据" : "还没有棱跃使用记录";
+        } else if (!devices.isEmpty()) {
+            summary = "屏幕 " + totalScreen / 60_000L + " 分钟，解锁 "
+                    + totalUnlocks + " 次，共 " + array.length() + " 天";
+        } else {
+            summary = "棱跃前台 " + totalCream / 60_000L + " 分钟，"
+                    + totalSessions + " 次，共 " + array.length() + " 天（备用数据）";
+        }
+        return ok(summary, data);
+    }
+
+    private Result appUsage(JSONObject args) throws Exception {
+        if (!hasUsageAccess()) {
+            return err("需要开启“使用情况访问”权限：设置 → 应用 → 特殊权限 → 使用情况访问。");
+        }
+        String range = str(args, "range", "today");
+        int top = Math.max(1, Math.min(20, args.optInt("top", 5)));
+        long end = System.currentTimeMillis();
+        Calendar startAt = Calendar.getInstance();
+        startAt.set(Calendar.HOUR_OF_DAY, 0);
+        startAt.set(Calendar.MINUTE, 0);
+        startAt.set(Calendar.SECOND, 0);
+        startAt.set(Calendar.MILLISECOND, 0);
+        if ("week".equals(range)) startAt.add(Calendar.DAY_OF_YEAR, -6);
+        long start = startAt.getTimeInMillis();
+        UsageStatsManager usm = (UsageStatsManager) activity.getSystemService(
+                Context.USAGE_STATS_SERVICE);
+        if (usm == null) return err("使用情况服务不可用");
+        Map<String, Long> totals = new HashMap<>();
+        List<UsageStats> stats = usm.queryUsageStats(
+                UsageStatsManager.INTERVAL_DAILY, start, end);
+        if (stats != null) {
+            for (UsageStats stat : stats) {
+                if (stat == null || stat.getTotalTimeInForeground() <= 0) continue;
+                String pkg = stat.getPackageName();
+                if (pkg == null || pkg.isEmpty()) continue;
+                totals.put(pkg, totals.getOrDefault(pkg, 0L)
+                        + stat.getTotalTimeInForeground());
+            }
+        }
+        List<Map.Entry<String, Long>> ordered = new ArrayList<>(totals.entrySet());
+        ordered.sort((a, b) -> Long.compare(b.getValue(), a.getValue()));
+        JSONArray apps = new JSONArray();
+        long total = 0;
+        for (Map.Entry<String, Long> entry : ordered) total += entry.getValue();
+        android.content.pm.PackageManager pm = activity.getPackageManager();
+        for (int i = 0; i < ordered.size() && i < top; i++) {
+            String pkg = ordered.get(i).getKey();
+            long millis = ordered.get(i).getValue();
+            String label = pkg;
+            try {
+                label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+            } catch (Exception ignored) {
+            }
+            apps.put(new JSONObject()
+                    .put("package", pkg)
+                    .put("label", label)
+                    .put("minutes", millis / 60_000L));
+        }
+        int unlocks = 0;
+        try {
+            UsageEvents events = usm.queryEvents(start, end);
+            UsageEvents.Event event = new UsageEvents.Event();
+            while (events != null && events.hasNextEvent()) {
+                events.getNextEvent(event);
+                if (event.getEventType() == UsageEvents.Event.KEYGUARD_HIDDEN) {
+                    unlocks++;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        JSONObject data = new JSONObject()
+                .put("range", range)
+                .put("screen_time_minutes", total / 60_000L)
+                .put("unlocks", unlocks)
+                .put("top_apps", apps);
+        return ok("屏幕时间 " + (total / 60_000L) + " 分钟，解锁 " + unlocks + " 次", data);
+    }
+
+    private boolean hasUsageAccess() {        try {
+            AppOpsManager appOps = (AppOpsManager) activity.getSystemService(
+                    Context.APP_OPS_SERVICE);
+            if (appOps == null) return false;
+            int mode = appOps.unsafeCheckOpNoThrow(
+                    AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    android.os.Process.myUid(), activity.getPackageName());
+            return mode == AppOpsManager.MODE_ALLOWED;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private Result reminder(JSONObject args) throws Exception {
+        String action = str(args, "action", "list");
+        ProactiveEngine engine = ProactiveEngine.get(activity);
+        if ("list".equals(action)) {
+            List<ProactiveStore.Reminder> reminders = engine.upcomingReminders();
+            JSONArray array = new JSONArray();
+            for (ProactiveStore.Reminder reminder : reminders) {
+                array.put(reminderJson(reminder));
+            }
+            return ok("有 " + array.length() + " 条未来提醒",
+                    new JSONObject().put("reminders", array));
+        }
+        if ("cancel".equals(action)) {
+            String id = str(args, "id", "");
+            if (id.isEmpty()) return err("缺少提醒 id");
+            if (!engine.cancelReminder(id)) return err("没有找到这条提醒");
+            return ok("提醒已取消", new JSONObject().put("id", id));
+        }
+        if ("create".equals(action)) {
+            String title = str(args, "title", "").trim();
+            if (title.isEmpty()) return err("缺少提醒标题");
+            String body = str(args, "body", "");
+            long at = parseReminderAt(str(args, "at", ""));
+            if (at <= 0) return err("时间格式不对，用 HH:mm、yyyy-MM-dd HH:mm 或毫秒时间戳");
+            ProactiveStore.Reminder reminder = engine.addReminder(title, body, at);
+            if (reminder == null) return err("提醒创建失败");
+            return ok("提醒已创建：" + reminder.title, reminderJson(reminder));
+        }
+        return err("action 只能是 create / list / cancel");
+    }
+
+    private static JSONObject reminderJson(ProactiveStore.Reminder reminder) throws Exception {
+        return new JSONObject()
+                .put("id", reminder.id)
+                .put("title", reminder.title)
+                .put("body", reminder.body)
+                .put("at", reminder.at)
+                .put("created_at", reminder.createdAt);
+    }
+
+    private static long parseReminderAt(String value) {
+        if (value == null || value.trim().isEmpty()) return 0L;
+        String text = value.trim();
+        try {
+            if (text.matches("\\d+")) {
+                long millis = Long.parseLong(text);
+                return millis < 1_000_000_000_000L ? millis * 1000L : millis;
+            }
+            if (text.matches("\\d{1,2}:\\d{2}")) {
+                String[] parts = text.split(":");
+                Calendar at = Calendar.getInstance();
+                at.set(Calendar.HOUR_OF_DAY, Integer.parseInt(parts[0]));
+                at.set(Calendar.MINUTE, Integer.parseInt(parts[1]));
+                at.set(Calendar.SECOND, 0);
+                at.set(Calendar.MILLISECOND, 0);
+                if (at.getTimeInMillis() <= System.currentTimeMillis()) {
+                    at.add(Calendar.DAY_OF_YEAR, 1);
+                }
+                return at.getTimeInMillis();
+            }
+            String[] formats = {
+                    "yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm",
+                    "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss"
+            };
+            for (String format : formats) {
+                try {
+                    Date date = new java.text.SimpleDateFormat(format,
+                            Locale.SIMPLIFIED_CHINESE).parse(text);
+                    if (date != null) return date.getTime();
+                } catch (Exception ignored) {
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return 0L;
+    }
+
+    private Result locationHistory(JSONObject args) throws Exception {
+        int hours = Math.max(0, Math.min(24 * 365, args.optInt("hours", 24)));
+        int limit = Math.max(1, Math.min(1000, args.optInt("limit", 500)));
+        LocationTracker.get(activity).captureNow();
+        long now = System.currentTimeMillis();
+        long from = hours == 0 ? 0L : now - hours * 60L * 60L * 1000L;
+        List<LocationArchive.Point> points = LocationArchive.get(activity)
+                .path(from, limit);
+        JSONArray array = new JSONArray();
+        double distance = 0d;
+        LocationArchive.Point previous = null;
+        for (LocationArchive.Point point : points) {
+            array.put(new JSONObject()
+                    .put("time", point.time)
+                    .put("lat", point.lat)
+                    .put("lng", point.lng)
+                    .put("accuracy_m", point.accuracy)
+                    .put("provider", point.provider)
+                    .put("source", point.source));
+            if (previous != null && point.accuracy <= 300d && previous.accuracy <= 300d) {
+                float[] result = new float[1];
+                android.location.Location.distanceBetween(previous.lat, previous.lng,
+                        point.lat, point.lng, result);
+                distance += result[0];
+            }
+            previous = point;
+        }
+        JSONObject data = new JSONObject()
+                .put("from", from)
+                .put("to", now)
+                .put("count", array.length())
+                .put("distance_m", Math.round(distance))
+                .put("points", array);
+        String summary = array.length() == 0
+                ? "最近没有位置记录"
+                : "位置记录 " + array.length() + " 个点，约 "
+                + String.format(Locale.ENGLISH, "%.2f", distance / 1000d) + " km";
+        return ok(summary, data);
     }
 
     private Result getLocation(JSONObject args) throws Exception {
@@ -1065,21 +1493,13 @@ public final class AgentToolbox {
     }
 
     private Result lockScreen() throws Exception {
-        DevicePolicyManager dpm = (DevicePolicyManager) activity.getSystemService(
-                Context.DEVICE_POLICY_SERVICE);
-        ComponentName admin = new ComponentName(activity, AgentDeviceAdminReceiver.class);
-        if (!dpm.isAdminActive(admin)) {
-            Intent intent = new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
-                    .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
-                    .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                            "用于桌面 Agent 的锁屏工具")
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            activity.startActivity(intent);
-            return err("需要激活设备管理员，已打开授权页；激活后重试");
+        CreamAccessibilityService service = CreamAccessibilityService.get();
+        if (service == null) {
+            return err("需要开启屏幕控制（无障碍）才能锁屏");
         }
         if (!confirm("锁屏", "确定要立即锁屏吗？")) return err("用户取消");
-        dpm.lockNow();
-        return ok("已锁屏", new JSONObject());
+        boolean locked = service.callOnMain(() -> service.pressKey("lock"), 3000);
+        return locked ? ok("已锁屏", new JSONObject()) : err("锁屏失败");
     }
 
     private Result setSetting(JSONObject args) throws Exception {

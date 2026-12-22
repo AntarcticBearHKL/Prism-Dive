@@ -35,7 +35,8 @@ public final class AlphabetRailView extends View {
     private static final float BULGE_FALLOFF = 3.5f;
     private static final float BASE_TEXT_SP = 14f;
     private static final float ACTIVE_SCALE = 0.7f;
-    private static final float SLOT_MAX_DP = 30f;
+    private static final float SLOT_MAX_DP = 22f;
+    private static final int VERTICAL_PADDING_DP = 6;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint searchPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -67,6 +68,8 @@ public final class AlphabetRailView extends View {
         searchPaint.setStrokeWidth(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP,
                 1.6f, getResources().getDisplayMetrics()));
         searchPaint.setStrokeCap(Paint.Cap.ROUND);
+        int pad = Math.round(dp(VERTICAL_PADDING_DP));
+        setPadding(0, pad, 0, pad);
         setContentDescription("Alphabet index");
         setClickable(true);
     }
@@ -91,6 +94,7 @@ public final class AlphabetRailView extends View {
         hapticIndex = -1;
         touching = false;
         searchZone = false;
+        requestLayout();
         invalidate();
     }
 
@@ -115,6 +119,36 @@ public final class AlphabetRailView extends View {
 
     public boolean isTouching() {
         return touching;
+    }
+
+    public boolean hasLetters() {
+        return !letters.isEmpty();
+    }
+
+    public float blockTopY() {
+        return letters.isEmpty() ? 0f : blockTop();
+    }
+
+    public float blockBottomY() {
+        if (letters.isEmpty()) return 0f;
+        return blockTop() + slotHeight() * (letters.size() + 1);
+    }
+
+    /** Fractional section position for a local y coordinate on this rail. */
+    public float scrubPositionForY(float y) {
+        int count = letters.size();
+        if (count <= 0) return 0f;
+        float slot = slotHeight();
+        if (slot <= 0f) return 0f;
+        float raw = (y - blockTop()) / slot;
+        return Math.max(0f, Math.min(count - 1, raw - 1.5f));
+    }
+
+    /** Local y coordinate that places the given fractional position in the rail. */
+    public float yForScrubPosition(float position) {
+        if (letters.isEmpty()) return 0f;
+        float clamped = Math.max(0f, Math.min(letters.size() - 1, position));
+        return blockTop() + slotHeight() * (clamped + 1.5f);
     }
 
     /** Drop any in-flight scrub when the rail is hidden mid-gesture. */
@@ -158,8 +192,11 @@ public final class AlphabetRailView extends View {
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         int width = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP,
                 TOUCH_WIDTH_DP, getResources().getDisplayMetrics());
-        int height = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP,
-                30 * Math.max(1, letters.size() + 1) + 24, getResources().getDisplayMetrics());
+        // Wrap the search row plus the present letters only; the rail sits
+        // 1/8 above the bottom edge instead of spanning the full screen.
+        int rows = Math.max(1, letters.size() + 1);
+        int height = (int) Math.ceil(dp(SLOT_MAX_DP) * rows)
+                + getPaddingTop() + getPaddingBottom();
         setMeasuredDimension(
                 resolveSize(width, widthMeasureSpec),
                 resolveSize(height, heightMeasureSpec));
@@ -190,7 +227,8 @@ public final class AlphabetRailView extends View {
         float top = blockTop();
         float slot = slotHeight();
         float baseX = leftHanded ? dp(LETTER_INSET_DP) : getWidth() - dp(LETTER_INSET_DP);
-        float baseSize = sp(BASE_TEXT_SP);
+        // On very short rails shrink the type so neighboring glyphs never collide.
+        float baseSize = Math.min(sp(BASE_TEXT_SP), slot * 0.82f);
         int accent = getContext().getColor(R.color.accent);
         int muted = getContext().getColor(R.color.muted);
         boolean touchActive = touching;
@@ -239,11 +277,18 @@ public final class AlphabetRailView extends View {
         return y >= top && y < top + slotHeight();
     }
 
+    private boolean inScrubBlock(float y) {
+        float top = blockTop();
+        float bottom = top + slotHeight() * (letters.size() + 1);
+        return y >= top && y <= bottom;
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (letters.isEmpty() || getVisibility() != VISIBLE) return false;
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                if (!inScrubBlock(event.getY())) return false;
                 getParent().requestDisallowInterceptTouchEvent(true);
                 if (inSearchZone(event.getY())) {
                     searchZone = true;
@@ -289,6 +334,7 @@ public final class AlphabetRailView extends View {
 
         float raw = (y - top) / slot;
         float position = Math.max(0f, Math.min(count - 1, raw - 1.5f));
+        if (touching && Math.abs(position - touchPosition) < 0.0005f) return;
         touchPosition = position;
 
         int nearest = Math.max(0, Math.min(count - 1, Math.round(position)));

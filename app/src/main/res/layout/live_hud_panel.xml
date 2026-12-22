@@ -1,0 +1,463 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/live_panel_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/live_panel_bg"
+    android:clickable="true"
+    android:elevation="14dp"
+    android:focusable="false"
+    android:orientation="vertical"
+    android:paddingStart="15dp"
+    android:paddingTop="13dp"
+    android:paddingEnd="15dp"
+    android:paddingBottom="13dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <View
+            android:id="@+id/live_panel_dot"
+            android:layout_width="9dp"
+            android:layout_height="9dp"
+            android:background="@drawable/agent_control_dot"
+            android:importantForAccessibility="no" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/live_panel_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/alibaba_puhuiti_bold"
+                android:singleLine="true"
+                android:text="棱跃 · 实时接管"
+                android:textColor="@color/ink"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/live_panel_model"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:fontFamily="@font/alibaba_puhuiti"
+                android:singleLine="true"
+                android:text="Qwen4 Max · OpenCode Go"
+                android:textColor="@color/muted"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/live_panel_latency"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:fontFamily="@font/alibaba_puhuiti"
+            android:singleLine="true"
+            android:text="连接中"
+            android:textColor="@color/muted"
+            android:textSize="10sp" />
+
+        <TextView
+            android:id="@+id/live_panel_collapse"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:clickable="true"
+            android:fontFamily="@font/alibaba_puhuiti_bold"
+            android:paddingStart="8dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="2dp"
+            android:paddingBottom="6dp"
+            android:singleLine="true"
+            android:text="收起"
+            android:textColor="@color/accent"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/live_panel_context"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:ellipsize="end"
+        android:fontFamily="@font/alibaba_puhuiti"
+        android:singleLine="true"
+        android:text="正在等待第一帧画面…"
+        android:textColor="@color/muted"
+        android:textSize="10sp" />
+
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="9dp"
+        android:overScrollMode="never"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/live_chip_drive"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/live_chip_on_bg"
+                android:clickable="true"
+                android:fontFamily="@font/alibaba_puhuiti_bold"
+                android:paddingStart="11dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="11dp"
+                android:paddingBottom="5dp"
+                android:singleLine="true"
+                android:text="操控"
+                android:textColor="@color/cream"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/live_chip_guide"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/live_chip_bg"
+                android:clickable="true"
+                android:fontFamily="@font/alibaba_puhuiti"
+                android:paddingStart="11dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="11dp"
+                android:paddingBottom="5dp"
+                android:singleLine="true"
+                android:text="讲解"
+                android:textColor="@color/ink_soft"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/live_chip_thinking"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/live_chip_bg"
+                android:clickable="true"
+                android:fontFamily="@font/alibaba_puhuiti"
+                android:paddingStart="11dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="11dp"
+                android:paddingBottom="5dp"
+                android:singleLine="true"
+                android:text="思考 OFF"
+                android:textColor="@color/ink_soft"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/live_chip_annotations"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/live_chip_on_bg"
+                android:clickable="true"
+                android:fontFamily="@font/alibaba_puhuiti"
+                android:paddingStart="11dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="11dp"
+                android:paddingBottom="5dp"
+                android:singleLine="true"
+                android:text="注释 ON"
+                android:textColor="@color/cream"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/live_chip_proactive"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/live_chip_on_bg"
+                android:clickable="true"
+                android:fontFamily="@font/alibaba_puhuiti"
+                android:paddingStart="11dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="11dp"
+                android:paddingBottom="5dp"
+                android:singleLine="true"
+                android:text="主动陪伴 ON"
+                android:textColor="@color/cream"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/live_chip_tts"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/live_chip_bg"
+                android:clickable="true"
+                android:fontFamily="@font/alibaba_puhuiti"
+                android:paddingStart="11dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="11dp"
+                android:paddingBottom="5dp"
+                android:singleLine="true"
+                android:text="语音 OFF"
+                android:textColor="@color/ink_soft"
+                android:textSize="10sp" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <TextView
+        android:id="@+id/live_panel_user"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="11dp"
+        android:ellipsize="end"
+        android:fontFamily="@font/alibaba_puhuiti_bold"
+        android:singleLine="true"
+        android:textColor="@color/accent"
+        android:textSize="11sp"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/live_panel_say"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:ellipsize="end"
+        android:fontFamily="@font/alibaba_puhuiti"
+        android:lineSpacingExtra="2dp"
+        android:maxLines="4"
+        android:text="我在。直接说你要做什么，我会边操作边圈出重点。"
+        android:textColor="@color/ink"
+        android:textSize="14sp" />
+
+    <TextView
+        android:id="@+id/live_panel_partial"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:ellipsize="end"
+        android:fontFamily="@font/alibaba_puhuiti"
+        android:singleLine="true"
+        android:textColor="@color/accent"
+        android:textSize="11sp"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/live_panel_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:ellipsize="end"
+        android:fontFamily="@font/alibaba_puhuiti"
+        android:maxLines="2"
+        android:textColor="@color/ink_soft"
+        android:textSize="11sp" />
+
+    <TextView
+        android:id="@+id/live_panel_error"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="7dp"
+        android:background="@drawable/live_chip_alert_bg"
+        android:clickable="true"
+        android:fontFamily="@font/alibaba_puhuiti"
+        android:paddingStart="10dp"
+        android:paddingTop="7dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="7dp"
+        android:textColor="@color/agent_error_text"
+        android:textSize="11sp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/live_panel_approval"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/live_approve_bg"
+        android:orientation="vertical"
+        android:paddingStart="11dp"
+        android:paddingTop="9dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/live_panel_approval_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/alibaba_puhuiti"
+            android:lineSpacingExtra="2dp"
+            android:maxLines="3"
+            android:textColor="@color/ink"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="7dp"
+            android:gravity="end|center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/live_btn_cancel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/live_chip_bg"
+                android:clickable="true"
+                android:fontFamily="@font/alibaba_puhuiti_bold"
+                android:paddingStart="15dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="15dp"
+                android:paddingBottom="6dp"
+                android:text="取消"
+                android:textColor="@color/ink_soft"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/live_btn_allow"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:background="@drawable/live_chip_on_bg"
+                android:clickable="true"
+                android:fontFamily="@font/alibaba_puhuiti_bold"
+                android:paddingStart="16dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="6dp"
+                android:text="允许"
+                android:textColor="@color/cream"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <EditText
+            android:id="@+id/live_panel_input"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_weight="1"
+            android:background="@drawable/live_input_bg"
+            android:fontFamily="@font/alibaba_puhuiti"
+            android:hint="说点什么，或直接打字…"
+            android:imeOptions="actionSend"
+            android:importantForAutofill="no"
+            android:inputType="text"
+            android:maxLines="1"
+            android:paddingStart="12dp"
+            android:paddingEnd="10dp"
+            android:singleLine="true"
+            android:textColor="@color/ink"
+            android:textColorHint="@color/faint"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/live_btn_send"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/live_chip_on_bg"
+            android:clickable="true"
+            android:fontFamily="@font/alibaba_puhuiti_bold"
+            android:paddingStart="13dp"
+            android:paddingTop="9dp"
+            android:paddingEnd="13dp"
+            android:paddingBottom="9dp"
+            android:text="发送"
+            android:textColor="@color/cream"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/live_btn_mic"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/live_chip_bg"
+            android:clickable="true"
+            android:fontFamily="@font/alibaba_puhuiti"
+            android:paddingStart="11dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="11dp"
+            android:paddingBottom="6dp"
+            android:singleLine="true"
+            android:text="语音 开"
+            android:textColor="@color/ink_soft"
+            android:textSize="10sp" />
+
+        <TextView
+            android:id="@+id/live_btn_interrupt"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/live_chip_bg"
+            android:clickable="true"
+            android:fontFamily="@font/alibaba_puhuiti"
+            android:paddingStart="11dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="11dp"
+            android:paddingBottom="6dp"
+            android:singleLine="true"
+            android:text="打断"
+            android:textColor="@color/ink_soft"
+            android:textSize="10sp" />
+
+        <TextView
+            android:id="@+id/live_btn_config"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/live_chip_alert_bg"
+            android:clickable="true"
+            android:fontFamily="@font/alibaba_puhuiti_bold"
+            android:paddingStart="11dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="11dp"
+            android:paddingBottom="6dp"
+            android:singleLine="true"
+            android:text="填写 Key"
+            android:textColor="@color/agent_error_text"
+            android:textSize="10sp"
+            android:visibility="gone" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/live_btn_stop"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/agent_control_stop_bg"
+            android:clickable="true"
+            android:fontFamily="@font/alibaba_puhuiti_bold"
+            android:paddingStart="13dp"
+            android:paddingTop="7dp"
+            android:paddingEnd="13dp"
+            android:paddingBottom="7dp"
+            android:singleLine="true"
+            android:text="结束实时"
+            android:textColor="@color/cream"
+            android:textSize="10sp" />
+    </LinearLayout>
+</LinearLayout>

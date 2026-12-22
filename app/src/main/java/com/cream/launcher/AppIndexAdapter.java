@@ -139,18 +139,32 @@ public final class AppIndexAdapter extends RecyclerView.Adapter<RecyclerView.Vie
                 rows.add(Row.app(app));
             }
         }
-        String lastSection = null;
-        for (AppEntry app : next) {
-            String key = favoriteKey(app);
-            if (key != null && pinnedKeys.contains(key)) continue;
-            if (withSections && !searchMode) {
+        if (withSections && !searchMode) {
+            List<AppEntry> remaining = new ArrayList<>();
+            for (AppEntry app : next) {
+                String key = favoriteKey(app);
+                if (key != null && pinnedKeys.contains(key)) continue;
+                remaining.add(app);
+            }
+            int cursor = 0;
+            String lastSection = null;
+            while (cursor < remaining.size()) {
+                AppEntry app = remaining.get(cursor);
                 String section = app.sectionLetter();
                 if (!section.equals(lastSection)) {
+                    // Only sections that actually contain apps get a title row.
                     rows.add(Row.header(section));
                     lastSection = section;
                 }
+                rows.add(Row.app(app));
+                cursor++;
             }
-            rows.add(Row.app(app));
+        } else {
+            for (AppEntry app : next) {
+                String key = favoriteKey(app);
+                if (key != null && pinnedKeys.contains(key)) continue;
+                rows.add(Row.app(app));
+            }
         }
         notifyDataSetChanged();
     }
@@ -199,6 +213,24 @@ public final class AppIndexAdapter extends RecyclerView.Adapter<RecyclerView.Vie
             if (row.header.equals(letter)) found = true;
         }
         return null;
+    }
+
+    /** Pixel offset of a row using the fixed row heights. */
+    public int offsetForPosition(int position, int appHeightPx, int headerHeightPx,
+                                 int searchHeightPx) {
+        int offset = 0;
+        int limit = Math.max(0, Math.min(position, rows.size()));
+        for (int i = 0; i < limit; i++) {
+            Row row = rows.get(i);
+            offset += row.searchRow ? searchHeightPx
+                    : (row.header != null ? headerHeightPx : appHeightPx);
+        }
+        return offset;
+    }
+
+    /** Exact content height of the app list using the fixed row heights. */
+    public int totalContentHeightPx(int appHeightPx, int headerHeightPx, int searchHeightPx) {
+        return offsetForPosition(rows.size(), appHeightPx, headerHeightPx, searchHeightPx);
     }
 
     /** Pixel offset of a section header, using the fixed row heights. */

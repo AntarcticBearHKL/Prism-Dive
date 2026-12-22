@@ -23,6 +23,27 @@
         <item name="android:scrollbars">none</item>
     </style>
 
+    <!-- Translucent host for the floating agent conversation panel summoned by
+         the accessibility bubble. The panel itself is drawn as a rounded card
+         over the app underneath, not as a full-screen page. -->
+    <style name="Theme.CreamLauncher.Floating" parent="@style/Theme.CreamLauncher">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackgroundCacheHint">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowAnimationStyle">@style/Animation.Cream.Floating</item>
+    </style>
+
+    <style name="Animation.Cream.Floating" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@android:anim/fade_in</item>
+        <item name="android:activityOpenExitAnimation">@android:anim/fade_out</item>
+        <item name="android:activityCloseEnterAnimation">@android:anim/fade_in</item>
+        <item name="android:activityCloseExitAnimation">@android:anim/fade_out</item>
+    </style>
+
     <style name="Widget.Cream.TextView" parent="@android:style/Widget.Material.TextView">
         <item name="android:fontFamily">@font/alibaba_puhuiti</item>
     </style>

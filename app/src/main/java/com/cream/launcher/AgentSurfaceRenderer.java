@@ -32,6 +32,11 @@ public final class AgentSurfaceRenderer {
         void onOpen(AgentSurface surface);
 
         void onDismiss(AgentSurface surface);
+
+        /** Open an embedded HTML block in a dedicated full-screen HTML viewer. */
+        default void onHtml(AgentSurface surface, String html, String title) {
+            onOpen(surface);
+        }
     }
 
     private final Activity activity;
@@ -86,15 +91,18 @@ public final class AgentSurfaceRenderer {
             root.setPadding(0, dp(18), 0, dp(14));
         }
 
-        if (mode != Mode.HOME) addHeader(root);
-        String title = clip(surface.title, 120);        if (!title.isEmpty()) {
+        boolean markdownReport = AgentSurface.TYPE_REPORT.equals(surface.type)
+                && !payload.optString("markdown", "").trim().isEmpty();
+        if (mode != Mode.HOME && !markdownReport) addHeader(root);
+        String title = clip(surface.title, 120);
+        if (!markdownReport && !title.isEmpty()) {
             TextView titleView = text(title, mode == Mode.FULL ? 32f : 27f, ink);
             titleView.setTypeface(Fonts.regular());
             titleView.setLetterSpacing(-0.02f);
             titleView.setPadding(0, dp(7), 0, 0);
             root.addView(titleView, matchWrap());
         }
-        if (mode != Mode.HOME && !surface.subtitle.isEmpty()) {
+        if (mode != Mode.HOME && !markdownReport && !surface.subtitle.isEmpty()) {
             TextView sub = text(clip(surface.subtitle, 500), 11f, muted);
             sub.setLineSpacing(0f, 1.35f);
             sub.setPadding(0, dp(6), 0, 0);
@@ -131,6 +139,9 @@ public final class AgentSurfaceRenderer {
                 break;
             case AgentSurface.TYPE_REPLY:
                 reply(root);
+                break;
+            case AgentSurface.TYPE_HTML:
+                htmlSurface(root);
                 break;
             case AgentSurface.TYPE_REPORT:
             default:
@@ -180,6 +191,7 @@ public final class AgentSurfaceRenderer {
             case AgentSurface.TYPE_COMPARISON: return "COMPARE";
             case AgentSurface.TYPE_ALERT: return "ALERT";
             case AgentSurface.TYPE_ARTIFACT: return "ARTIFACT";
+            case AgentSurface.TYPE_HTML: return "HTML";
             case AgentSurface.TYPE_REPLY: return "REPLY";
             default: return "REPORT";
         }
@@ -387,6 +399,13 @@ public final class AgentSurfaceRenderer {
     }
 
     private void report(LinearLayout root) {
+        String markdown = payload.optString("markdown", "").trim();
+        if (!markdown.isEmpty()) {
+            root.addView(ReportMarkdown.render(activity, markdown),
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
         String summary = clip(payload.optString("summary", ""), 800);
         if (!summary.isEmpty()) {
             TextView body = text(summary, 14f, inkSoft);
@@ -426,14 +445,14 @@ public final class AgentSurfaceRenderer {
         }
 
         JSONArray bullets = payload.optJSONArray("bullets");
-        int limit = mode == Mode.FULL ? 20 : (mode == Mode.INLINE ? 5 : 3);
+        int limit = mode == Mode.FULL ? 20 : (mode == Mode.INLINE ? 5 : 8);
         if (bullets != null) {
             for (int i = 0; i < bullets.length() && i < limit; i++) {
                 addBullet(root, clip(bullets.optString(i, ""), 500), true);
             }
         }
 
-        if (mode == Mode.FULL) {
+        if (mode != Mode.INLINE) {
             JSONArray sections = payload.optJSONArray("sections");
             if (sections != null) {
                 for (int i = 0; i < sections.length(); i++) {
@@ -453,6 +472,46 @@ public final class AgentSurfaceRenderer {
                     }
                 }
             }
+        }
+        String html = payload.optString("html", "").trim();
+        if (!html.isEmpty()) {
+            int height = payload.optInt("html_height",
+                    mode == Mode.FULL ? 420 : (mode == Mode.INLINE ? 180 : 220));
+            height = Math.max(100, Math.min(900, height));
+            View view = HtmlRenderer.create(activity, html, dp(height), false,
+                    callbacks == null ? null
+                            : () -> callbacks.onHtml(surface, html, surface.title));
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                            dp(height));
+            params.topMargin = dp(12);
+            root.addView(view, params);
+        }
+    }
+
+    private void htmlSurface(LinearLayout root) {
+        String html = payload.optString("html", "").trim();
+        if (html.isEmpty()) {
+            TextView empty = text("HTML 内容为空", 13f, muted);
+            empty.setPadding(0, dp(10), 0, 0);
+            root.addView(empty, matchWrap());
+            return;
+        }
+        int height = payload.optInt("height", 320);
+        height = Math.max(120, Math.min(720, height));
+        boolean full = mode == Mode.FULL;
+        View view = HtmlRenderer.create(activity, html, dp(height), full,
+                full || callbacks == null ? null : () -> callbacks.onOpen(surface));
+        if (full) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            params.topMargin = dp(10);
+            root.addView(view, params);
+        } else {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(height));
+            params.topMargin = dp(10);
+            root.addView(view, params);
         }
     }
 

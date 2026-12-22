@@ -5,6 +5,11 @@
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.SET_WALLPAPER_HINTS" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="com.nothing.ketchum.permission.ENABLE" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.READ_SMS" />
@@ -15,6 +20,8 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -53,6 +60,13 @@
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
+        <!-- Android 11+ package visibility for live voice recognition and optional TTS. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
 
     <application
@@ -63,7 +77,8 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.CreamLauncher">
+        android:theme="@style/Theme.CreamLauncher"
+        android:usesCleartextTraffic="true">
 
         <!-- Kept per Nothing GDK guidance. With targetSdk 36 on Android 16
              this key is no longer required; legacy targets still need a real
@@ -76,6 +91,7 @@
             android:name=".MainActivity"
             android:clearTaskOnLaunch="true"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTask"
             android:screenOrientation="portrait"
@@ -95,6 +111,39 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".AgentOverlayActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="Agent"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:stateNotNeeded="true"
+            android:taskAffinity="com.cream.launcher.agentoverlay"
+            android:theme="@style/Theme.CreamLauncher.Floating"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".LiveStartActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="实时接管"
+            android:launchMode="singleTop"
+            android:stateNotNeeded="true"
+            android:taskAffinity="com.cream.launcher.livestart"
+            android:theme="@style/Theme.CreamLauncher.Floating"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".ProviderSettingsActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:exported="false"
+            android:label="模型提供商"
+            android:theme="@style/Theme.CreamLauncher"
+            android:windowSoftInputMode="adjustResize" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"
@@ -104,6 +153,20 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/agent_file_paths" />
         </provider>
+
+        <service
+            android:name=".AgentBackgroundService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Background execution for user-initiated agent tasks" />
+        </service>
+
+        <service
+            android:name=".LiveSessionService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection|microphone" />
 
         <service
             android:name=".AgentNotificationListener"
@@ -129,14 +192,14 @@
         </service>
 
         <receiver
-            android:name=".AgentDeviceAdminReceiver"
-            android:exported="true"
-            android:permission="android.permission.BIND_DEVICE_ADMIN">
-            <meta-data
-                android:name="android.app.device_admin"
-                android:resource="@xml/agent_device_admin" />
+            android:name=".ProactiveReceiver"
+            android:exported="false">
             <intent-filter>
-                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="com.cream.launcher.PROACTIVE_TICK" />
+                <action android:name="com.cream.launcher.PROACTIVE_MORNING" />
+                <action android:name="com.cream.launcher.PROACTIVE_REMIND" />
+                <action android:name="com.cream.launcher.REPORT_DEFER" />
             </intent-filter>
         </receiver>
     </application>

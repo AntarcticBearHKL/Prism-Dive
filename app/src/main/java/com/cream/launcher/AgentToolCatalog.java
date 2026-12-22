@@ -62,9 +62,6 @@ public final class AgentToolCatalog {
                 tool("capture_screenshot", "Screenshot",
                         "Save the screen as a PNG and keep it attached for the rest of the turn.",
                         ""),
-                tool("latest_screenshot", "Latest screenshot",
-                        "Read the newest system screenshot the user took and attach it.",
-                        ""),
                 tool("wait_for_text", "Wait for text",
                         "Wait until text appears and return its element id.",
                         "text, timeout_ms"),
@@ -101,9 +98,24 @@ public final class AgentToolCatalog {
                 tool("device_status", "Device status",
                         "Battery, storage, network, screen, volume, DND, lock, media, alarms.",
                         ""),
+                tool("weather_now", "Weather now",
+                        "Current temperature, feels-like, condition, humidity, wind, sunrise and sunset.",
+                        ""),
+                tool("weather_forecast", "Weather forecast",
+                        "Hourly weather for the next hours, including rain and temperature changes.",
+                        "hours"),
+                tool("app_usage", "App usage",
+                        "Screen time, unlocks and top apps for today or this week; needs Usage Access.",
+                        "range, top"),
+                tool("usage_history", "Usage history",
+                        "Daily screen-on time, unlocks and per-app usage from the local database.",
+                        "day, days, top"),
                 tool("get_location", "Location",
                         "Read the last known coordinates and address.",
                         "address"),
+                tool("location_history", "Location history",
+                        "Recorded movement points and distance for a recent time window.",
+                        "hours, limit"),
                 tool("clipboard", "Clipboard",
                         "Read or write the clipboard.",
                         "action, text"),
@@ -144,7 +156,7 @@ public final class AgentToolCatalog {
                         "Set the system wallpaper from a URI or color.",
                         "uri, color"),
                 tool("lock_screen", "Lock screen",
-                        "Lock the screen immediately (device admin).",
+                        "Lock the screen immediately via screen control.",
                         "")
         )));
 
@@ -158,6 +170,9 @@ public final class AgentToolCatalog {
         )));
 
         groups.add(new Group("FILES", Arrays.asList(
+                tool("workspace", "Prism Dive workspace",
+                        "App-private files/workspace with full create/read/write/append/mkdir/delete/move/copy access, no prompts.",
+                        "action, path, query, content, from, to, recursive"),
                 tool("list_files", "List files",
                         "List a directory, search files or view downloads.",
                         "path, query"),
@@ -200,6 +215,9 @@ public final class AgentToolCatalog {
                 tool("list_notifications", "Notifications",
                         "List current notifications, including reply actions.",
                         "filter"),
+                tool("notification_history", "Notification history",
+                        "Search all archived notifications by app, title, body or package.",
+                        "query, package, hours, limit"),
                 tool("notification_action", "Notification action",
                         "Reply, dismiss or run a notification action.",
                         "key, action, text"),
@@ -212,6 +230,9 @@ public final class AgentToolCatalog {
                 tool("todo", "To-do list",
                         "Local to-do: list, add, toggle or remove items.",
                         "action, id, text"),
+                tool("reminder", "Reminders",
+                        "Create, list or cancel internal reminders, separate from system alarms.",
+                        "action, id, title, body, at"),
                 tool("local_calendar", "Local calendar",
                         "Local events with daily/weekly/monthly/yearly repeats; China holidays are built in.",
                         "action, id, date, time, title, note, repeat, until, from, to"),
@@ -220,7 +241,28 @@ public final class AgentToolCatalog {
                         "action, id, date, title, body"),
                 tool("ledger", "Money",
                         "Double-entry local ledger; plain-language assets, liabilities, income, expenses and reports.",
-                        "action, id, date, amount, type, account, to_account, category, note, month")
+                        "action, id, date, amount, type, account, to_account, category, note, month"),
+                tool("local_contacts", "Contacts",
+                        "Local contacts: list, search, add, update or remove people kept inside Prism Dive.",
+                        "action, id, query, name, phone, email, company, note, limit")
+        )));
+
+        groups.add(new Group("PHOTOS", Arrays.asList(
+                tool("photos", "Photo library",
+                        "Index all local photos with capture time, album, dimensions and saved AI analysis; detect and analyze new photos.",
+                        "action, id, name, query, bucket, from, to, limit, offset, include_skipped, retry_errors")
+        )));
+
+        groups.add(new Group("MEMORY", Arrays.asList(
+                tool("memory_search", "Search memory",
+                        "Search durable memories; there is no list-all.",
+                        "query, top_k"),
+                tool("memory_add", "Remember",
+                        "Add a durable fact, preference, plan, person or event.",
+                        "content, type, scope, source"),
+                tool("memory_delete", "Forget",
+                        "Delete one memory by id from memory_search.",
+                        "id")
         )));
 
         groups.add(new Group("SURFACE", Arrays.asList(
@@ -236,9 +278,9 @@ public final class AgentToolCatalog {
                 tool("collect_form", "Collect form",
                         "Blocking 2-4 field form; opens a full page.",
                         "title, description, fields, submit_label"),
-                tool("present_report", "Report card",
-                        "Non-blocking report/brief on the home stage.",
-                        "title, summary, bullets, metrics, sections"),
+                tool("present_report", "Markdown report",
+                        "Full-screen Markdown report; 0-3 agent buttons plus fixed Reply/Archive.",
+                        "markdown, title, actions, html, html_height"),
                 tool("show_checklist", "Checklist",
                         "Non-blocking interactive checklist.",
                         "title, note, items"),
@@ -257,6 +299,9 @@ public final class AgentToolCatalog {
                 tool("present_artifact", "Artifact",
                         "Non-blocking text/code/document preview.",
                         "title, summary, kind, content"),
+                tool("present_html", "HTML page",
+                        "Non-blocking sandboxed HTML answer for custom layouts, charts or visual pages; inline or from workspace file.",
+                        "title, summary, html, path, height, scope"),
                 tool("update_surface", "Update surface",
                         "Update progress, title or note of a surface.",
                         "surface_id, percent, title, note, status"),

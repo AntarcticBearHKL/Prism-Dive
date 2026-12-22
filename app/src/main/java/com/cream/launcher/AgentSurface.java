@@ -17,6 +17,8 @@ public final class AgentSurface {
     public static final String STATUS_DISMISSED = "dismissed";
     public static final String STATUS_SUPERSEDED = "superseded";
     public static final String STATUS_EXPIRED = "expired";
+    public static final String STATUS_DEFERRED = "deferred";
+    public static final String STATUS_ARCHIVED = "archived";
 
     public static final String SCOPE_HOME = "home";
     public static final String SCOPE_THREAD = "thread";
@@ -31,7 +33,9 @@ public final class AgentSurface {
     public static final String TYPE_COMPARISON = "comparison";
     public static final String TYPE_ALERT = "alert";
     public static final String TYPE_ARTIFACT = "artifact";
+    public static final String TYPE_HTML = "html";
     public static final String TYPE_NOTIFICATION = "notification";
+    public static final String TYPE_NOTIFICATION_DIGEST = "notification_digest";
     public static final String TYPE_REPLY = "reply";
 
     public String id = UUID.randomUUID().toString();
@@ -79,6 +83,16 @@ public final class AgentSurface {
         try {
             state.put("dismissed_at", updatedAt);
             if (reason != null && !reason.isEmpty()) state.put("dismiss_reason", reason);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Reports/replies leave the home timeline only through archive. */
+    public void markArchived() {
+        status = STATUS_ARCHIVED;
+        updatedAt = System.currentTimeMillis();
+        try {
+            state.put("archived_at", updatedAt);
         } catch (Exception ignored) {
         }
     }

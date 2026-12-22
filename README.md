@@ -1,22 +1,94 @@
-# 奶白桌面 / Cream Launcher
+# PRISM DIVE · 棱跃
 
-Nothing Phone (4b) 用的极简主页：
+> 新时代 Agent 桌面：一句意图穿过棱镜，跃成行动。
 
-- 纯浅色背景（`#FFFAF2`），没有渐变、图标网格、时钟、日期。
-- 系统壁纸和锁屏壁纸也同步为同一个纯色。
-- 桌面顶部显示系统状态栏，图标为深色。
-- 桌面是任务列表：每个任务只占一行，大号细体字，没有背景、卡片或装饰。
-- 任务标题取发送的第一句话；太长时单行省略；点击标题进入该任务的对话页。
-- 桌面底部保留新任务输入框，左侧工具按钮，右侧清空按钮；发送后留在桌面，任务在后台运行。
-- 对话页沿用原来的聊天形式：过程折叠块、消息、工具、清空和输入框；左上角返回桌面。
-- 每个任务有独立的会话和工具循环，互不干扰。
-- 从屏幕顶部向下拉，搜索条带轻微回弹落下；任务页的聊天记录仍可正常上下滚动。
-- 搜索输入框保持空白，不显示占位文字。
-- 搜索条只做一件事：按相似度联想应用，点击启动；回车启动第一条。
-- 支持中文/英文应用名、拼音、拼音首字母和轻量模糊匹配。
-- 背景在搜索出现时不变暗、不位移；键盘以覆盖方式出现。
-- 工具目录是一个共享页面，从桌面或任务页都能打开；分类折叠展示，每个工具都有功能说明。
-- Glyph 灯序没有独立按钮，由 Agent 的 `play_glyph_sequence` 工具控制。
+Nothing Phone (4b) 上的 Agent-native 桌面。
+
+## 首页结构
+
+- **单一议程流**：`AgendaHomeView`（RecyclerView）按日期纵向排列
+  - 每天的条目由 `AgendaFeed` 从以下数据源合并生成，并按类型使用完全不同的卡片样式：
+    1. **待办卡片**（`MiniAppStore.todos()`）：按创建日期一张浅绿卡片，直接内联当天待办清单（最多预览 4 项，超出显示「查看全部 N 项」）；点圆圈直接完成 / 恢复，完成项淡化加删除线并显示 `x / y 已完成`；全部完成后卡片进入完成态；底部「全部待办 →」或点卡片空白打开独立待办页
+    2. **日程卡片**（`MiniAppStore.calendarOccurrences()`）：金色轻卡片，按时间点排序，显示标题与备注
+    3. **通知卡片**（`NotificationCenter`，当前 + 历史去重）：只出现在今天及以前；同一应用 + 同一标题的多条通知折叠为一张浅蓝灰卡片，带应用首字/颜色图标、`+N` 合并数、最新正文，底部有「知道了」按钮。点开卡片在详情弹窗也能点「知道了」，或直接在时间流左右滑动整条通知卡片，都会把该分组标记已读并立即隐藏；`notification_log.db` 的 `notification_reads` 表按「应用 + 标题」分组记录已读的最新一条通知，之后同一分组再来通知时只从该已读通知的下一条开始累计显示。**打开任意应用（由无障碍窗口事件或桌面启动器检测）会自动把该应用所有通知分组标记已读**，当前正在使用应用新到的通知也会直接视为已读。没有「全部已读」入口
+    4. **报告 / 回复卡片**（`AgentSurfaceStore` 中仍在活跃状态的 report / reply）：暖珊瑚色 `AGENT 报告 / 回复` 卡片，放对应会话提问时间，显示标题 + 两行摘要；点卡片或「阅读全文 →」在底部弹窗以 Markdown 打开全文。**报告只能归档**：卡片右下角常驻「归档」按钮，详情弹窗底部也有「归档」；归档后状态变为 `archived`、立即从首页时间流消失，归档页（抽屉 archive）继续保留并显示 `ARCHIVED`。归档后在底部显示 5.2 秒的深色撤销条，点「撤销」可恢复原状态。已归档 / 已关闭 / 已替代的旧报告不再常驻首页
+    5. **其他活跃 Agent surface**（提问、确认、表单、HTML 等）：暖白卡片，类型标签 + 标题 + 摘要 +「查看 →」，点开走详情
+  - 日期表头下方不设筛选栏或「整理」入口，直接进入按天时间流；报告在各自卡片上单独「归档」，没有「全部已读」
+  - 所有时间统一为 24 小时制 `HH:mm`
+  - 左侧时间列 + 右侧卡片：时间 / `TODO` 标签统一 `#A9A9A9`；待办浅绿、通知浅蓝灰、报告暖珊瑚、日程浅金，报告 / 通知 / 待办 / 日程不再共用同一种行样式
+  - 只有当天日期数字使用珊瑚色；其余日期、周几、天气统一灰色
+  - 每一天表头：左侧大号日期数字，右侧上方周几、下方当日天气（今天用当前天气，其余日期用 Open-Meteo 每日预报，覆盖过去 14 天到未来 16 天）
+  - 某一天的标题滚到顶部后会固定在顶部，吸顶后整块顶部（包含状态栏区域）统一使用相同的暖白纯色背景；直到这一天的内容全部滚完，被下一天的标题顶上去
+  - 屏幕 30 秒无操作后自动滚回今天（当前日期）的标题位置；任何触摸或按键会重新开始计时
+  - 首次进入 / 今天上方的行还没稳定时自动锚定在今天表头；用户手动上滑查看历史后不会被后台刷新拉回，30 秒静置后才回到今天
+  - 顶部磨砂模糊带在未吸顶时显示：状态栏可见，模糊带越向下越透明，没有硬边；全屏页面隐藏状态栏
+  - 底部磨砂抽屉 peek 和橙色语音 mic（`HomeDrawer`）
+    - 收起状态的 peek 上直接显示抽屉头部：左侧「聊天列表」标题 + 暖色数量徽标，右侧四个快捷图标（proactive / ragmem / 设置 / archive），橙色语音 mic 居中原叠在圆角顶部；聊天列表本体只在抽屉上滑展开时淡入
+    - 在 peek 上向上滑动一定距离（48dp）或轻点即可自动展开「聊天列表」抽屉；从抽屉任意位置下滑一定距离（48dp）自动关闭（列表先滚回顶部），顶部把手 / 标题区域、点遮罩或返回键也能关闭
+    - 抽屉顶部为 30dp 圆角，上方的浅灰阴影随圆角轮廓贴合；mic 不投射阴影
+    - 抽屉内容为聊天列表（原 history 页的会话记录）：每行只有标题 + 最多两行内容预览，没有编号圆圈、时间、状态标签或删除线；点击一行打开对应对话
+    - 抽屉标题行右侧有四个右对齐图标按钮：proactive（主动偏好设置）、ragmem（RAG 记忆）、设置（内含「LLM Provider」与「AR Provider」两个独立配置入口）、archive（报告 / 通知归档页）
+    - **Provider 设置**：整套实现与 UI 原样移植自哔哔姬手机端（`ProviderSettingsActivity` + 本地 `ProviderServer` + `ProviderStore` + `ProviderEngine` + `ProviderClient`，WebView 加载 `assets/provider/index.html` 与 `catalog-data.js`）。支持提供商卡片、模型开关/刷新、添加提供商、连接测试、Debug 直连对话与模型发现；状态通过 `/api/state` 持久化到 `bibiagent_provider_v1` 偏好设置。两套配置分开存储：**LLM Provider**（`state_json`，对话 / 工具 / 视觉 / 推理；首次打开时把原有 `agent_api_key` 作为 legacy AI 导入为已连接的 OpenCode Go）与 **AR Provider**（`ar_state_json`，用于首页语音转写，独立配置、不继承旧 key）
+    - **AR Provider 音频测试**：AR Provider 的界面与 LLM Provider 相同（标题显示 AR Provider（语音识别 · 需支持音频输入）），但所有连接测试都会额外执行「音频输入」步骤：向当前模型发送 1 秒 16kHz WAV 的 `input_audio`，能正常接受则通过；模型不支持音频（如 HKL 的 deepseek）时该步骤失败并提示「音频输入测试失败 / 当前模型不支持音频输入」，添加提供商时不能通过测试保存
+    - **全局模型调用**：Agent 对话（`AgentRun` / `AgentChatController`）、通知分析（`NotificationAnalyzer`）、照片分析（`PhotoAnalyzer`）、主动层规划（`ProactiveEngine`）读取 `ProviderStore` 的 LLM Provider 启用项；首页语音 mic（`VoiceInput`）读取 AR Provider 启用项，均经 `ProviderClient` 调用，不再使用写死的 OpenCode Go endpoint / `agent_api_key` / `mimo-v2.6-flash`。未配置可用 AR Provider 时点击 mic 只提示「未配置 AR Provider，请先在 设置 → AR Provider 中配置」，不录音
+    - 报告 / 回复不再放在抽屉里，只在首页时间流中查看
+    - 抽屉与顶部模糊直接采样首页议程列表快照并做高斯模糊（`DrawerBlurView` 的 `RenderEffect`），没有弥散渐变
+- **全局悬浮球（实时接管 / 快捷对话）**：无障碍服务（`CreamAccessibilityService`）在其他应用前台时通过 `TYPE_ACCESSIBILITY_OVERLAY` 显示可拖动圆形悬浮球（`AgentLauncherOverlay`，右侧约 55% 高度，松手吸附最近屏幕边缘）。**点击悬浮球直接开始 PRISM DIVE Live 实时接管**（先授权麦克风与系统录屏，再在任意 App 上方出现可拖动的实时胶囊 HUD）；**长按悬浮球保留原来的快捷对话浮层**（`AgentOverlayActivity`，非全屏圆角卡片，四周留边、背景变暗、自动聚焦输入框）。悬浮球在 PRISM DIVE 桌面自身、实时接管进行中与锁屏时隐藏，回到其他应用时自动重新出现。
+
+## 实时接管（PRISM DIVE Live）
+
+默认配置：**直接操控（Drive）+ 陪伴注释（Annotations ON）+ 主动陪伴（Proactive ON）**，实时模型固定为 **Qwen4 Max · OpenCode Go**（可通过 HUD「填写 Key」或 Provider 设置里已有的 OpenCode/OpenCode Go Key 自动复用）。
+
+- **启动流程**：点悬浮球 → `LiveStartActivity`（缺 Key 时先弹出 OpenCode Go Key 对话框；复用 ProviderStore 的 OpenCode 状态或 `agent_api_key`）→ 请求麦克风 / 通知权限（麦克风可拒绝，降级文字模式）→ 系统 MediaProjection 授权（Android 14+ 使用 `createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())` 退出单应用共享，不再出现「Share one app」选择，直接是整屏共享确认；系统每次会话的安全确认弹窗无法由普通 App 跳过）→ `LiveSessionService` 前台服务（`mediaProjection|microphone`）启动 `LiveScreenSource` 与 `LiveAgentSession` → 悬浮球变成实时胶囊 HUD（`LiveHudOverlay`，`TYPE_ACCESSIBILITY_OVERLAY`）；点胶囊展开圆角面板。
+- **HUD 面板**：状态点 + 状态标签（正在看屏 / 陪伴观察中 / 思考中 / 正在操作 / 等你确认 / 已暂停 / 连接异常）+ 模型与首字延迟（WS/HTTP）+ 当前界面 / 画面年龄 / 节点数；模式与开关 chips（操控 / 讲解、思考 ON/OFF、注释 ON/OFF、主动陪伴 ON/OFF、语音回复 ON/OFF）；最近用户话语、棱跃陪伴字幕、实时语音识别字幕、当前动作结果；风险审批条（取消 / 允许）；文本输入 + 发送；语音切换、打断、填写 Key、结束实时。
+- **屏幕流**：`LiveScreenSource` 用 VirtualDisplay + ImageReader 以 540px 短边、变化触发 + 2.2s 心跳生成 72 质量 JPEG（超 88KB 自动降质/缩小），仅在内存环形持有，不落盘；配置变化自动重建；生成代数 `generation` 作为画面栅栏（FrameFence），应用切换 / 显示重建时淘汰旧坐标计划。
+- **感知**：每轮把最新 JPEG + `CreamAccessibilityService` 精简无障碍树（eid、0–1000 坐标、角色 / 标签 / 可点可输入可滚动标记）+ 最近脉络发给模型。`targetRoot()` 在焦点式 HUD 面板成为活跃无障碍窗口时自动回退到下方目标 App 的 `TYPE_APPLICATION` 窗口，不会把 HUD 自身当成目标界面。
+- **模型与实时传输**：`LiveModelClient` 首选 OpenCode Go Responses **WebSocket**（`wss://opencode.ai/inference/go/openai/v1/responses`，模型 `qwen4-max`，`reasoning.effort=none` 关闭思考换低延迟，逐行流式返回，支持 `response.interrupt`）。连接失败、握手错误、首字前断流或请求被拒时自动降级到 Qwen4 Max 原生路径：`https://opencode.ai/inference/go/anthropic/v1/messages` 流式 SSE（`thinking: disabled`，不支持时自动尝试 `output_config.effort=low` 与默认回退）。WS 在两次对话间保持复用；打断后的新请求会排队到旧响应终止或超时再发送。
+- **流式动作 DSL（`LiveDsl`）**：模型逐行输出紧凑命令，换行即解析并**边生成边执行**，不等整段完成：
+  - 说话：`say 文本`、`done [文本]`、`ask 文本`、`silent`
+  - 陪伴标注（0–1000 坐标）：`circle x y r [标签]`、`highlight x1 y1 x2 y2 [标签]`、`arrow ...`、`line ...`、`label x y 文本`、`tapmark x y [标签]`、`clear`
+  - 屏幕控制：`tap e12|x y`、`longpress e12|x y`、`type e12 文本 [| submit]`、`enter`、`scroll up|down|left|right [eid]`、`swipe x1 y1 x2 y2 [ms]`、`back`、`home`、`recents`、`notifications`、`open 应用名/包名`、`wait ms`、`confirm 文本`、`mode drive|guide`
+- **自动续行**：一轮动作执行完且模型未输出 `done/ask/silent` 时，自动抓取刷新后的截图+无障碍树继续下一轮（单次用户请求最多 12 步，含步数上限与重复动作检测）；纯讲解/标注/问答不续行。模型在一次回复里给出 `open` 后，本轮后续控制命令会被忽略，等待新 App 画面后再继续。
+- **本地即时命令（L0，无需模型）**：返回、回桌面、最近任务、通知栏、上/下翻页、上滑/下滑、打开/启动某应用；语音/文字说“停 / 停止 / 暂停 / stop”立即打断当前生成或动作，不调用模型。
+- **陪伴标注层**：`LiveAnnotationOverlay` 独立全屏 `FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE` 覆盖层，Canvas 绘制圆环脉冲、高亮框、箭头、线段、圆角标签与点击波纹，带淡入淡出与 TTL（约 1.15–5.4 秒），切 App / 新建请求 / 停用时清空；不拦截触摸。
+- **思考默认隐藏 / 可选屏幕打字显示**：默认「思考 OFF」——请求关闭推理（WS `reasoning.effort=none`，HTTP `thinking: disabled`），不消费也不显示任何思考内容；Prompt 也要求默认不输出“我先看看 / 好，往下滑”这类过程旁白，中间步骤只保留标注和动作，完成时用一句最终 `say` 汇总。打开 HUD 面板的「思考 ON」后，下一轮改走 Qwen4 Max Anthropic Messages 流式路径（`thinking: enabled + budget_tokens=512`，失败时回退 `effort=low` 或关闭思考），把 `thinking_delta` 通过 `LiveThoughtOverlay` 在屏幕下方用**打字机效果逐字打出来**（触摸穿透、结束约 2.2 秒后淡出）；再次关闭立即清空并恢复默认隐藏。该开关默认关闭并持久化在 `prism_live_agent`（`thinking=false`）。
+- **语音与打断**：`LiveVoiceEngine` 优先使用系统 `SpeechRecognizer` 连续识别（中文、partial results）；说话即 barge-in：有意义的 partial 立即取消当前生成/动作并调用 WS `response.interrupt`，final 作为新请求发出；连续 3 次系统识别失败或设备不支持时自动降级为点击录音（复用 `VoiceInput` + AR Provider 转写）。`LiveTts` 可选播报（默认关闭，开启时自动暂停识别防回声）。审批弹窗支持语音/文字“允许 / 取消”。锁屏、回到 PRISM DIVE 自身 UI 时自动暂停收音与生成。
+- **人类优先**：HUD 胶囊常驻 STOP（结束实时并释放录屏/麦克风）、通知栏「停止」动作、面板「打断」、语音“停”、无障碍 `TYPE_TOUCH_INTERACTION_START` 检测用户在 Agent 执行时直接接管（HUD 面板展开时不误判为用户接管），动作执行窗口内自动抑制自身手势触发。
+- **安全门（`LiveSafety`）**：本地确定性拦截，不依赖模型自觉。发送消息、付款、转账、删除、卸载、发布、授权、退出登录、重置等不可逆动作（含「确定/OK」类通用按钮 + 风险上下文、回车提交风险）自动弹出确认条并等待 30 秒（超时自动取消）；OpenCode 的错误/取消不会绕过。`LiveAgentConfig.MODE_GUIDE` 禁止所有控制命令只保留 say/标注/ask/done；敏感包（银行、支付钱包、密码管理器、验证器、交易所等）强制只讲解不操作；`FLAG_SECURE` 黑屏帧自动跳过视觉输入并只依赖无障碍树。
+- **演示与开关**：默认操控 + 注释 + 主动陪伴，默认不显示思考；讲解模式、思考展示、注释、主动陪伴、语音回复、HUD 位置与偏好都持久化在 `prism_live_agent`；实时会话结束后以 `【实时】…` 标题写入聊天列表（`ConversationDb` 事件：user / assistant / tool_call / tool_result），可继续查看。
+- **隐私**：屏幕 JPEG、无障碍树与录音仅用于当前会话，不写入磁盘；结束实时、锁屏或关闭服务时释放 MediaProjection / VirtualDisplay / ImageReader 并清空内存帧。
+- **条目详情弹窗**：`AgendaDetailSheet`，点击通知 / 报告 / 日程 / 其他 Agent surface 从底部弹出
+  - 普通条目显示类型、日期时间、标题、完整内容；通知底部按钮为「知道了」；日程没有操作按钮
+  - 报告 / 回复用 `MarkdownRenderer` 渲染 Markdown 正文，底部按钮为「归档」；归档后弹窗关闭并从首页移除
+  - 其他 Agent surface 用 `AgentSurfaceRenderer` 内联渲染并可交互
+  - 没有右上角关闭按钮；支持从顶部向下滑动、点遮罩、返回键或底部按钮关闭
+- **全屏应用列表**
+  - 在首页左右滑动，或从屏幕最左 / 最右 48dp 边缘条上下滑动即可展开
+  - 边缘上滑展开时字母索引出现在对应一侧（左边缘 → 左侧，右边缘 → 右侧），同一根手指沿边缘继续上下滑动即可按字母滚动列表
+  - 应用列表只显示有应用的分组标题（没有应用的开头字母不显示标题行）
+  - 字母索引行距 22dp，只列出实际存在应用的分组字母；整条索引不占满全高，高度贴合字母数量，底边固定在距底部 1/8 处向上排列
+  - 列表项 / 搜索项左右边距 12dp，字母索引侧保留 72dp 空间
+  - 在列表内容上左右滑动或按返回键关闭
+
+## 代码架构
+
+- `MainActivity`：生命周期、系统栏 / insets、权限审计、通知 / 日程 / 表面数据监听、聊天 / 待办等内部页面、应用索引、任务会话页、全屏 surface / HTML 页
+- `AgendaFeed`：把待办、日程、通知、报告、Agent surface 合并成按天排序的首页数据
+- `AgendaHomeView`：首页 RecyclerView、日期 / 条目布局、吸顶表头、顶部磨砂带、议程快照采样与横向滑动手势
+- `HomeDrawer`：底部磨砂 peek、上滑 / 下滑手势、聊天列表抽屉、四个顶部快捷按钮与语音 mic
+- `DrawerBlurView`：把采样到的议程快照用 `RenderEffect` 高斯模糊直接绘制，供顶部磨砂带与抽屉复用
+- `AgendaDetailSheet`：底部详情弹窗（普通条目 / Markdown 报告 / 交互 surface），支持下滑关闭
+- `MiniApps`：抽屉快捷按钮对应的内部页面（RAG 记忆、主动偏好设置、设置、报告 / 通知归档）
+- `ProviderSettingsActivity` / `ProviderServer` / `ProviderStore` / `ProviderEngine` / `ProviderClient` + `assets/provider/*`：从哔哔姬手机端原样移植的 Provider 实现与 UI（本地回环 HTTP 服务 + WebView 设置页 + 多协议模型客户端）
+- `AgentRuntime` / `AgentRun` / `AgentChatController` / `AgentBackgroundService`：后台 Agent 运行与对话页
+- `AgentLauncherOverlay` / `AgentOverlayActivity`：全局悬浮球（点击进入实时接管，长按打开快捷对话）与非全屏浮动对话层（独立透明 Activity，圆角卡片尺寸按窗口可见区域计算，键盘弹出时自动上移并收窄）
+- **实时接管栈**：`LiveStartActivity`（Key / 麦克风 / MediaProjection 授权入口）、`LiveSessionService`（`mediaProjection|microphone` 前台服务）、`LiveAgentSession`（实时主循环、状态机、自动续行、转写镜像）、`LiveModelClient`（OpenCode Go Responses WebSocket + Anthropic SSE 回退）、`LiveScreenSource`（VirtualDisplay/ImageReader 内存帧流 + 代数栅栏）、`LiveDsl`（流式行式动作）、`LiveSafety`（本地风险门与敏感包）、`LiveAnnotationOverlay`（透明标注层）、`LiveThoughtOverlay`（可选屏幕思考打字字幕）、`LiveHudOverlay`（胶囊 + 展开面板）、`LiveVoiceEngine` / `LiveTts`（连续语音 / 可选播报）、`LiveAgentConfig`（Qwen4 Max 配置与 Key 复用）
+- **对话流架构（前后端分离）**：`ConversationDb`（`ai_conversations.db`）是 AI 对话的唯一数据源，包含 `conversations` / `messages` / `events` / `tool_calls` / `surfaces` 表。后端循环（`AgentRun` 主对话、`NotificationAnalyzer` 通知分析等）在后台运行，把元数据、消息、事件、工具调用及结果写入数据库（旧 `agent_runs/*.json` 自动迁移）；前端 `AgentChatController` 只订阅数据库变化并从 `events` / `messages` 表渲染对话消息，不再直接接收引擎事件。所有前端数据（报告 / 回复 / 提问 / 确认 / 表单 / HTML 等 surface）都只能由对话中的工具调用产生，`tool_calls` 记录 `surface_id`、`surfaces` 表保存由该工具调用生成的前端数据；Agent 的普通纯文本不会自动生成首页回复，首页时间流只展示工具调用产出的报告 / 回复与互动
+- **通知分析只读**：`NotificationAnalyzer` 只更新通知报告 / 摘要 / 建议，不再自动创建待办、提醒，也不自动写入长期记忆或偏好；是否处理完全由用户决定
+- `MiniAppStore`、`NotificationCenter`、`NotificationInsights`、`NotificationAnalyzer`、`AgentSurfaceStore`、`ProactiveEngine`：本地数据与后台分析
+- `AgentToolbox` 及 `Agent*Toolbox`：Agent 工具集
+
+旧版首页（通知卡片、周条、时间轴、旧的全屏报告页、旧报告归档页、perceive/wish 动画等）的代码与资源已删除。
 
 ## 构建 / 安装
 
@@ -26,211 +98,16 @@ cd D:\Dev\cream-launcher
 C:\Programs\AndroidSDK\platform-tools\adb.exe install -r app\build\outputs\apk\debug\app-debug.apk
 ```
 
-APK: `app/build/outputs/apk/debug/app-debug.apk`
+APK：`app/build/outputs/apk/debug/app-debug.apk`
 
-在系统设置里把「奶白桌面」设为默认主页即可。它也会以普通应用形式出现在应用列表里，方便先预览。
+## 壁纸
 
-## 系统 / 锁屏壁纸
+`SolidWallpaper` 只在 `wallpaper_version` 变化时设置一次纯色系统壁纸；`LockWallpaper` 只在 `lock_wallpaper_version` 变化时清除独立锁屏壁纸。改颜色改 `res/values/colors.xml` 的 `cream` 并提升对应版本号。
 
-`SolidWallpaper.java` 从 `R.color.cream` 读取与主页完全相同的颜色，生成
-屏幕尺寸的纯色图，并一次性写入系统壁纸和锁屏壁纸：
+## 锁屏行为
 
-```java
-manager.suggestDesiredDimensions(width, height);
-manager.setBitmap(bitmap, null, true,
-        WallpaperManager.FLAG_SYSTEM | WallpaperManager.FLAG_LOCK);
-```
+锁屏不再停止 / 暂停任何对话任务；只有屏幕控制类工具在锁屏时返回 `screen_locked` 失败结果，对话继续。`AgentBackgroundService` 用前台服务和 partial wakelock 保持运行中的任务。
 
-需要 `android.permission.SET_WALLPAPER` 和 `SET_WALLPAPER_HINTS`。
-纯色不受系统/锁屏缩放影响，所以不再需要补偿点距。
+## 字体
 
-只在 `wallpaper_version` 版本变化时重设，所以手动换壁纸后不会被每次启动覆盖。
-要强制重设，提升 `MainActivity.WALLPAPER_VERSION` 或清除应用数据。
-改颜色只需要改 `res/values/colors.xml` 里的 `cream`，再提升一次
-`WALLPAPER_VERSION`。
-
-## 任务标题字体
-
-桌面任务标题使用 `res/font/task_title_light.otf`：Noto Sans CJK SC Light 的
-子集，覆盖 ASCII、常用标点和 GB2312 常用汉字（约 1.5MB），所以中英文都是细体。
-字体按 SIL Open Font License 1.1 授权，许可证在
-`app/src/main/assets/OFL-NotoSansCJK.txt`。子集之外的生僻字会回退到系统字体。
-
-## Glyph 灯序（Agent 工具）
-
-4b 的 Glyph Bar 有 4 个通道：A1 最上、A4 最下。原来的右下角临时按钮已经
-删除，现在通过 Agent 的 `play_glyph_sequence` 播放自定义灯序：
-
-- 传入 `frames` 数组，每帧指定 `channels`（`A1`/`A2`/`A3`/`A4`，可多选）和可选的 `duration_ms`。
-- `step_ms` 是默认每帧持续时间；例如 120ms 会更快，300ms 会更慢。
-- 序列只播放一次，播完自动 `turnOff()`；没有循环/永续模式。
-
-示例：
-
-```json
-{
-  "tool": "play_glyph_sequence",
-  "args": {
-    "step_ms": 160,
-    "frames": [
-      { "channels": ["A4"] },
-      { "channels": ["A3"] },
-      { "channels": ["A2"] },
-      { "channels": ["A1"] },
-      { "channels": ["A1", "A4"] },
-      { "channels": [] }
-    ]
-  }
-}
-```
-
-官方 GDK 没有内置 chaser，所以 `GlyphController` 用主线程 Handler 按帧
-`toggle`，最后一帧结束后关灯：
-
-```java
-GlyphFrame.Builder builder = manager.getGlyphFrameBuilder();
-for (int index : step.channels) {
-    builder.buildChannel(BAR_CHANNELS[index]);
-}
-manager.toggle(builder.build());
-// 序列结束后
-manager.turnOff();
-```
-
-### 调用流程
-
-SDK 使用官方 `glyph-matrix-sdk-2.0.aar`（在 `app/libs/`），代码集中在
-`app/src/main/java/com/cream/launcher/GlyphController.java`：
-
-```java
-// 1. onCreate 绑定服务
-GlyphManager manager = GlyphManager.getInstance(context);
-manager.init(new GlyphManager.Callback() {
-    @Override public void onServiceConnected(ComponentName name) {
-        // 2. 注册设备（4b = A009P）
-        boolean ok = manager.register(Glyph.DEVICE_25131);
-        // 3. 打开会话
-        try { manager.openSession(); } catch (GlyphException e) { /* ... */ }
-    }
-    @Override public void onServiceDisconnected(ComponentName name) { /* ... */ }
-});
-```
-
-`AndroidManifest.xml` 里的额外配置：
-
-```xml
-<uses-permission android:name="com.nothing.ketchum.permission.ENABLE" />
-<meta-data android:name="NothingKey" android:value="test" />
-```
-
-`NothingKey` 按 Nothing 官方建议保留，但当前 target 36 已不再依赖它。
-
-播放前会自动检查会话：如果 Glyph 服务因为桌面界面重建而断开，`play_glyph_sequence`
-会重新 `unInit` + `init` 绑定一次，并在约 3.5 秒内轮询重试，连接成功后照常播放。
-多个 MainActivity 实例重叠时，只有最新的控制器会解绑服务，旧实例销毁不会拆掉新实例的连接。
-
-### Glyph 权限
-
-当前 `compileSdk` / `targetSdk` 都是 **36**。Nothing OS 16 对 target 36+
-的应用取消了 Glyph API key 限制，所以 **不需要开启 Glyph 调试**，也不会
-48 小时后失效。已实测：
-
-```text
-targetSdk=36
-nt_glyph_interface_debug_enable=0
-CreamGlyph: register(A009P) = true
-CreamGlyph: Glyph session opened
-```
-
-GDK 唯一的限制是应用必须在前台：离开这个桌面时跑马灯会停止并关灯，这是
-Nothing 的 SDK 规则，不是调试模式。
-
-如果以后把 targetSdk 改回 35 或更低，才需要旧流程：test key + 调试开关
-（48 小时后自动关闭）：
-
-```powershell
-C:\Programs\AndroidSDK\platform-tools\adb.exe shell settings put global nt_glyph_interface_debug_enable 1
-```
-
-也可以双击项目根目录的 `enable-glyph-debug.bat`。
-
-### 移除 Glyph 能力
-
-Glyph 相关代码集中在：
-
-- `GlyphController.java` 和 `MainActivity.setupGlyph()` 的控制器生命周期
-- `app/libs/glyph-matrix-sdk-2.0.aar` 和 Manifest 里的 Glyph 权限 / NothingKey
-- Agent 工具定义里的 `play_glyph_sequence`
-
-## 桌面 Agent
-
-桌面是一块奶白任务列表，每个任务只有一行大号细体标题；在底部输入框发送后
-不跳转，任务标题直接出现在桌面上，Agent 在后台运行。点标题才进入该任务的
-对话页，对话页保留原来的过程折叠块、消息、工具和输入框形式，左上角返回桌面。
-每个任务各自持有一份消息和会话 id，互不影响。任务列表目前保存在内存中，
-桌面进程被系统回收或重装后会清空。它接的是 OpenCode Go 的
-`deepseek-v4.1-flash`：
-
-```text
-POST https://opencode.ai/zen/go/v1/chat/completions
-Authorization: Bearer <OpenCode Go key>
-x-opencode-session: <每次新对话生成的稳定 id>
-```
-
-当前这台机器的 key 已从本机 OpenCode 的 `credential` 表里取出（启用的
-`opencode-go / AUHarken`），通过 `adb` 写进应用的
-`shared_prefs/cream_launcher.xml`，所以打开就能用。key 只存在手机本机，
-不写进源码，也不进 APK。
-
-换 key 或清除数据后：长按桌面或任务页输入框左侧的工具按钮，会弹出一个
-单行输入框；粘贴新 key 保存即可。没有 key 时发送消息也会自动弹出这个输入框。
-
-输入框左侧的工具按钮会打开共享工具目录页面，桌面和任务页都能进入。当前是
-**8 个分类、37 个工具**，打开时所有分类默认折叠：
-
-- **应用**：`open`、`list_apps`、`app_manage`、`permission_manage`
-- **设备**：`device_status`、`get_location`、`clipboard`、`play_glyph_sequence`
-- **系统**：`set_volume`、`set_brightness`、`set_network`、`set_dnd`、`set_flashlight`、`media_control`、`set_alarm`、`cancel_alarm`、`set_timer`、`set_wallpaper`、`lock_screen`
-- **网络**：`web_search`、`fetch_webpage`
-- **文件**：`list_files`、`read_file`、`write_file`、`transfer_files`、`delete_files`
-- **通信**：`search_contacts`、`send_sms`、`call`、`search_messages`、`calendar_events`、`calendar_edit`
-- **通知**：`list_notifications`、`notification_action`、`send_notification`
-- **高级**：`set_setting`、`run_shell`
-
-每个工具都有功能说明和参数列表；点分类标题展开/折叠，左上角返回。任务页输入框没有发送按钮，按键盘回车/发送键直接发送；工具和清空按钮独立放在输入框两侧，各自是小圆角矩形。桌面输入框同样回车即创建任务。
-
-`web_search` 默认用 DuckDuckGo HTML，免费免 key；`fetch_webpage` 用 OkHttp + Jsoup 读正文。
-需要通讯录、短信、日历、定位、通知等权限的工具会弹系统授权；`lock_screen` 需要设备管理员，`set_brightness`/`set_dnd` 需要特殊访问，`set_network` 在系统限制时会打开设置页。
-`permission_manage` 只读，列出应用权限，不做授予/撤销。`run_shell` 以应用身份执行，不弹确认，不提权。`set_setting` 写 secure/global 需要 `WRITE_SECURE_SETTINGS`（可用 adb 授予，不需要 root）。`app_manage` 只保留正常的安装/卸载系统确认。
-
-Agent 能力和 B 站客户端的 Agent 一样，是一个可见的工具循环：
-
-- 每一轮的请求模型、思考、工具调用和工具结果统一收进一个「过程」折叠块，默认折叠，点开才展开。
-- 最终回复单独显示在任务页「过程」块下面；桌面只保留任务标题。
-- 模型的 `reasoning_content` 在过程块里显示为折叠的「思考」。
-- 工具调用和工具结果各是一张折叠卡，可展开看完整 JSON，也可切「原始 JSON」。
-- 任务页输入框右侧的垃圾桶会断开当前 HTTP 连接、丢弃迟到的结果，并删除当前任务、返回桌面。
-- 桌面输入框右侧的垃圾桶会停止所有任务并清空桌面列表（有确认框）。
-- 工具循环不设轮次上限；任务在后台运行时切回桌面不会中断。
-
-请求体是标准 OpenAI tools 格式，`tool_choice` 为 `auto`，`temperature` 0.4；
-带 `tool_calls` 的 assistant 消息会原样回传，但不会回传 `reasoning_content`。
-
-## 操作
-
-- **任务**：在桌面底部输入框回车，任务标题立刻出现在桌面上，人留在桌面，Agent 在后台运行；点标题进入对话页。
-- **返回**：对话页左上角箭头或系统返回键回到任务列表；输入框有焦点/键盘打开时，第一次返回只收键盘。
-- **工具**：桌面或任务页输入框左侧的工具按钮打开共享工具目录；点分类折叠，左上角返回。
-- **清空**：任务页垃圾桶停止当前任务并删除它，回到桌面；桌面垃圾桶停止所有任务并清空列表（有确认框）。
-- **下拉**：从屏幕顶部向下拉，搜索条落下，键盘自动出现。任务页的聊天记录正常上下滚动，不会误触搜索。
-- **搜索返回**：左上返回箭头 / 系统返回键收起整个搜索页，页面向上滑出并淡出，键盘同时落下。
-- **输入**：最多 5 条最相似结果；支持 `wx` 找微信、`zfb` 找支付宝、`gole` 模糊找 Google。
-- **回车**：搜索页启动第一条结果；桌面输入框创建任务。
-- **点击结果**：启动应用，搜索层收起；返回时是干净的奶白桌面。
-- **点搜索层外面**：收起搜索。
-
-主页本身是根页面：如果它被设为系统默认桌面，在干净主页上按系统返回不会有“上一页”可退。
-目前 target 36 使用 `OnBackInvokedCallback` 在主页直接消费返回手势，不会结束并重新启动
-home task（之前会把任务 212 关掉、系统再建一个一模一样的任务 213）。
-任务对话页不是根页面，按返回会先回到任务列表。
-需要切回别的桌面只能去系统设置改默认主页。
+`Fonts` 统一使用 Alibaba PuHuiTi（`res/font/alibaba_puhuiti*.ttf`）；日期数字使用系统 `sans-serif-black`。

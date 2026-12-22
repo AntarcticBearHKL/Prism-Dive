@@ -27,3 +27,7 @@ keystore.properties
 *.log
 hs_err_pid*
 *.hprof
+
+# Local design / QA artifacts
+design/
+cross-size-report/

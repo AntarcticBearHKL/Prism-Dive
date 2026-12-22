@@ -11,8 +11,8 @@
     android:fontFamily="@font/alibaba_puhuiti_regular"
     android:gravity="center_vertical"
     android:maxLines="1"
-    android:paddingStart="24dp"
-    android:paddingEnd="24dp"
+    android:paddingStart="12dp"
+    android:paddingEnd="12dp"
     android:textColor="@color/ink"
     android:textSize="27sp"
     tools:text="Notes" />

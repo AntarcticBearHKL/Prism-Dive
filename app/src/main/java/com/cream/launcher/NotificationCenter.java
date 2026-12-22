@@ -2,6 +2,7 @@ package com.cream.launcher;
 
 import android.app.Notification;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
 import android.os.Handler;
@@ -42,6 +43,8 @@ public final class NotificationCenter {
     private static final String TAG = "CreamNotifications";
     private static final String FILE_NAME = "notification_cards.json";
     private static final String HISTORY_FILE = "notification_history.json";
+    private static final String PREFS = "notification_read_state";
+    private static final String KEY_READ_BASELINE = "read_baseline_v1";
     private static final int MAX_ITEMS = 200;
     private static final int MAX_HISTORY = 800;
 
@@ -103,13 +106,17 @@ public final class NotificationCenter {
     private final ExecutorService saveExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean itemsSavePending = new AtomicBoolean(false);
     private final AtomicBoolean historySavePending = new AtomicBoolean(false);
+    private final AtomicBoolean itemsSaveDirty = new AtomicBoolean(false);
+    private final AtomicBoolean historySaveDirty = new AtomicBoolean(false);
     private final Object saveLock = new Object();
     private final LinkedHashMap<String, Item> items = new LinkedHashMap<>();
     private final LinkedHashMap<String, Item> history = new LinkedHashMap<>();
+    private final Map<String, NotificationArchive.ReadMarker> readMarkers = new HashMap<>();
     private final Map<String, StatusBarNotification> live = new HashMap<>();
     private final Map<String, String> labels = new HashMap<>();
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
     private long captureCounter;
+    private volatile String foregroundPackage = "";
 
     public static NotificationCenter getInstance(Context context) {
         if (instance == null) {
@@ -128,9 +135,14 @@ public final class NotificationCenter {
         historyFile = new AtomicFile(new File(context.getFilesDir(), HISTORY_FILE));
         load();
         loadHistory();
+        readMarkers.putAll(NotificationArchive.get(context).readMarkers());
         if (history.isEmpty() && !items.isEmpty()) {
             history.putAll(items);
             scheduleHistorySave();
+        }
+        if (!history.isEmpty()) {
+            NotificationArchive archive = NotificationArchive.get(context);
+            for (Item item : history.values()) archive.record(item);
         }
     }
 
@@ -220,6 +232,14 @@ public final class NotificationCenter {
         scheduleSave();
         scheduleHistorySave();
         notifyChanged();
+        NotificationArchive.get(context).record(item);
+        NotificationRelay.get(context).onCaptured(item);
+        if (item.packageName != null && !item.packageName.isEmpty()
+                && item.packageName.equals(foregroundPackage)) {
+            // The user is already inside this app, so its new notification is
+            // seen immediately and should not pile up on the home timeline.
+            markPackageReadInternal(item.packageName);
+        }
         return item;
     }
 
@@ -249,6 +269,209 @@ public final class NotificationCenter {
         return copy;
     }
 
+    /** Snapshot of the latest read notification per group, keyed by group key. */
+    public synchronized Map<String, NotificationArchive.ReadMarker> readMarkers() {
+        return new HashMap<>(readMarkers);
+    }
+
+    /**
+     * Records that the user acknowledged a notification group ("知道了") up to
+     * {@code readId}. Notifications that arrive after this marker accumulate
+     * into a fresh stack on the home timeline; older ones stay hidden.
+     */
+    public void markGroupRead(String groupKey, String readId, long readPostTime) {
+        if (groupKey == null || groupKey.isEmpty() || readId == null || readId.isEmpty()) {
+            return;
+        }
+        Item target = null;
+        synchronized (this) {
+            target = items.get(readId);
+            if (target == null) target = history.get(readId);
+        }
+        long now = System.currentTimeMillis();
+        NotificationArchive.ReadMarker marker = target != null
+                ? markerFor(groupKey, target, now)
+                : newReadMarker(groupKey, readId, readPostTime, now);
+        if (target != null && marker.readPostTime <= 0L) marker.readPostTime = readPostTime;
+        NotificationArchive.get(context).markRead(marker);
+        boolean advanced = false;
+        synchronized (this) {
+            NotificationArchive.ReadMarker existing = readMarkers.get(groupKey);
+            if (existing == null || marker.readPostTime >= existing.readPostTime) {
+                readMarkers.put(groupKey, marker);
+                advanced = true;
+            }
+        }
+        if (advanced) notifyChanged();
+    }
+
+    /**
+     * One-time baseline for the read-marker feature: every notification group
+     * that already exists when this version first runs is marked as read, so
+     * only notifications arriving afterwards show up on the home timeline.
+     */
+    public void ensureReadBaseline() {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        if (prefs.getBoolean(KEY_READ_BASELINE, false)) return;
+        Map<String, Item> latestByGroup = new HashMap<>();
+        synchronized (this) {
+            for (Item item : history.values()) collectLatestByGroup(latestByGroup, item);
+            for (Item item : items.values()) collectLatestByGroup(latestByGroup, item);
+        }
+        long now = System.currentTimeMillis();
+        List<NotificationArchive.ReadMarker> markers = new ArrayList<>();
+        for (Map.Entry<String, Item> entry : latestByGroup.entrySet()) {
+            Item item = entry.getValue();
+            if (item == null) continue;
+            markers.add(markerFor(entry.getKey(), item, now));
+        }
+        if (!markers.isEmpty()) {
+            NotificationArchive archive = NotificationArchive.get(context);
+            for (NotificationArchive.ReadMarker marker : markers) archive.markRead(marker);
+            synchronized (this) {
+                for (NotificationArchive.ReadMarker marker : markers) {
+                    readMarkers.put(marker.groupKey, marker);
+                }
+            }
+        }
+        prefs.edit().putBoolean(KEY_READ_BASELINE, true).commit();
+        if (!markers.isEmpty()) notifyChanged();
+    }
+
+    /**
+     * Called when {@code packageName} comes to the foreground. Every notification
+     * group belonging to that app is marked read up to its latest notification,
+     * so opening a chat app clears all of its notifications from the timeline.
+     */
+    public void noteForegroundPackage(String packageName) {
+        if (packageName == null) return;
+        String pkg = packageName.trim();
+        if (pkg.isEmpty()) return;
+        if (pkg.equals(context.getPackageName()) || "com.android.systemui".equals(pkg)
+                || "android".equals(pkg)) {
+            foregroundPackage = "";
+            return;
+        }
+        boolean same = pkg.equals(foregroundPackage);
+        foregroundPackage = pkg;
+        if (same) return;
+        try {
+            saveExecutor.execute(() -> markPackageReadInternal(pkg));
+        } catch (Exception ignored) {
+            markPackageReadInternal(pkg);
+        }
+    }
+
+    /** Marks every notification group of one package as read (latest item). */
+    public void markPackageRead(String packageName) {
+        if (packageName == null) return;
+        String pkg = packageName.trim();
+        if (pkg.isEmpty() || pkg.equals(context.getPackageName())) return;
+        markPackageReadInternal(pkg);
+    }
+
+    private void markPackageReadInternal(String packageName) {
+        Map<String, Item> latestByGroup = new HashMap<>();
+        synchronized (this) {
+            for (Item item : history.values()) {
+                if (item != null && packageName.equals(item.packageName)) {
+                    collectLatestByGroup(latestByGroup, item);
+                }
+            }
+            for (Item item : items.values()) {
+                if (item != null && packageName.equals(item.packageName)) {
+                    collectLatestByGroup(latestByGroup, item);
+                }
+            }
+        }
+        if (latestByGroup.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        boolean changed = false;
+        NotificationArchive archive = NotificationArchive.get(context);
+        for (Map.Entry<String, Item> entry : latestByGroup.entrySet()) {
+            Item item = entry.getValue();
+            if (item == null) continue;
+            NotificationArchive.ReadMarker marker = markerFor(entry.getKey(), item, now);
+            boolean advance;
+            synchronized (this) {
+                NotificationArchive.ReadMarker existing = readMarkers.get(entry.getKey());
+                advance = existing == null || marker.readPostTime >= existing.readPostTime;
+            }
+            if (!advance) continue;
+            archive.markRead(marker);
+            synchronized (this) {
+                NotificationArchive.ReadMarker existing = readMarkers.get(entry.getKey());
+                if (existing == null || marker.readPostTime >= existing.readPostTime) {
+                    readMarkers.put(entry.getKey(), marker);
+                    changed = true;
+                }
+            }
+        }
+        if (changed) notifyChanged();
+    }
+
+    private static void collectLatestByGroup(Map<String, Item> latestByGroup, Item item) {
+        if (item == null || item.postTime <= 0L) return;
+        String title = item.title == null ? "" : item.title.trim();
+        String body = item.body == null ? "" : item.body.trim();
+        if (title.isEmpty() && body.isEmpty()) return;
+        String key = NotificationArchive.groupKey(item.packageName, item.appLabel, item.title);
+        Item current = latestByGroup.get(key);
+        if (current == null || item.postTime > current.postTime) {
+            latestByGroup.put(key, item);
+        }
+    }
+
+    private static NotificationArchive.ReadMarker markerFor(String groupKey, Item item, long now) {
+        NotificationArchive.ReadMarker marker = new NotificationArchive.ReadMarker();
+        marker.groupKey = groupKey;
+        marker.packageName = item.packageName == null ? "" : item.packageName;
+        String app = item.appLabel == null ? "" : item.appLabel.trim();
+        String title = item.title == null ? "" : item.title.trim();
+        marker.title = title.isEmpty() ? app : title;
+        marker.readId = item.id == null ? "" : item.id;
+        marker.readPostTime = item.postTime;
+        marker.readAt = now;
+        return marker;
+    }
+
+    private static NotificationArchive.ReadMarker newReadMarker(String groupKey, String readId,
+                                                                long readPostTime, long now) {
+        NotificationArchive.ReadMarker marker = new NotificationArchive.ReadMarker();
+        marker.groupKey = groupKey;
+        marker.readId = readId;
+        marker.readPostTime = readPostTime;
+        marker.readAt = now;
+        return marker;
+    }
+
+    /** Adds a local demo notification without touching the system shade. */
+    public boolean addSimulated(String id, String packageName, String appLabel,
+                                String title, String body, long postTime) {
+        if (id == null || id.isEmpty()) return false;
+        Item item = new Item();
+        item.id = id;
+        item.key = "sim:" + id;
+        item.packageName = packageName == null ? "" : packageName;
+        item.appLabel = appLabel == null ? "" : appLabel;
+        item.title = title == null ? "" : title;
+        item.body = body == null ? "" : body;
+        item.postTime = postTime > 0L ? postTime : System.currentTimeMillis();
+        item.number = 1;
+        synchronized (this) {
+            if (items.containsKey(id) || history.containsKey(id)) return false;
+            items.put(item.id, item);
+            history.put(item.id, item);
+            trim();
+            trimHistory();
+        }
+        scheduleSave();
+        scheduleHistorySave();
+        notifyChanged();
+        NotificationArchive.get(context).record(item);
+        return true;
+    }
+
     @Nullable
     public synchronized StatusBarNotification live(String id) {
         return id == null ? null : live.get(id);
@@ -256,12 +479,18 @@ public final class NotificationCenter {
 
     public void remove(String id) {
         if (id == null) return;
+        Item removed = null;
         synchronized (this) {
-            if (items.remove(id) == null && live.remove(id) == null) return;
+            removed = items.remove(id);
+            if (removed == null && live.remove(id) == null) return;
             live.remove(id);
         }
         scheduleSave();
         notifyChanged();
+        if (removed != null) {
+            NotificationRelay.get(context).cancelIfEmpty(
+                    removed.packageName, removed.title);
+        }
     }
 
     public void clear() {
@@ -272,6 +501,7 @@ public final class NotificationCenter {
         }
         scheduleSave();
         notifyChanged();
+        NotificationRelay.get(context).cancelAll();
     }
 
     private void trim() {
@@ -304,13 +534,19 @@ public final class NotificationCenter {
 
     private void scheduleSave() {
         // Keep the row in memory immediately, but write off the main thread.
+        // Mark dirty so every change is flushed even when several removals or
+        // additions land while one write is already in flight.
+        itemsSaveDirty.set(true);
         if (!itemsSavePending.compareAndSet(false, true)) return;
         try {
             saveExecutor.execute(() -> {
                 try {
-                    saveNow();
+                    while (itemsSaveDirty.getAndSet(false)) {
+                        saveNow();
+                    }
                 } finally {
                     itemsSavePending.set(false);
+                    if (itemsSaveDirty.get()) scheduleSave();
                 }
             });
         } catch (Exception error) {
@@ -337,13 +573,17 @@ public final class NotificationCenter {
     }
 
     private void scheduleHistorySave() {
+        historySaveDirty.set(true);
         if (!historySavePending.compareAndSet(false, true)) return;
         try {
             saveExecutor.execute(() -> {
                 try {
-                    saveHistoryNow();
+                    while (historySaveDirty.getAndSet(false)) {
+                        saveHistoryNow();
+                    }
                 } finally {
                     historySavePending.set(false);
+                    if (historySaveDirty.get()) scheduleHistorySave();
                 }
             });
         } catch (Exception error) {

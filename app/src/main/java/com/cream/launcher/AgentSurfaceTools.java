@@ -1,6 +1,6 @@
 package com.cream.launcher;
 
-import android.app.Activity;
+import android.content.Context;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -22,6 +22,7 @@ public final class AgentSurfaceTools {
     public static final String SHOW_COMPARISON = "show_comparison";
     public static final String SHOW_ALERT = "show_alert";
     public static final String PRESENT_ARTIFACT = "present_artifact";
+    public static final String PRESENT_HTML = "present_html";
     public static final String REPLY = "reply";
     public static final String UPDATE_SURFACE = "update_surface";
     public static final String DISMISS_SURFACE = "dismiss_surface";
@@ -41,6 +42,7 @@ public final class AgentSurfaceTools {
             case SHOW_COMPARISON:
             case SHOW_ALERT:
             case PRESENT_ARTIFACT:
+            case PRESENT_HTML:
             case REPLY:
             case UPDATE_SURFACE:
             case DISMISS_SURFACE:
@@ -65,7 +67,7 @@ public final class AgentSurfaceTools {
      * Creates a surface from a tool call. Blocking surfaces are created in the
      * waiting state; non-blocking surfaces are active immediately.
      */
-    public static BuildResult create(Activity activity, String name, JSONObject args,
+    public static BuildResult create(Context activity, String name, JSONObject args,
                                      String conversationId, String callId) {
         BuildResult result = new BuildResult();
         try {
@@ -109,6 +111,9 @@ public final class AgentSurfaceTools {
                 case PRESENT_ARTIFACT:
                     buildArtifact(surface, args);
                     break;
+                case PRESENT_HTML:
+                    buildHtml(activity, surface, args);
+                    break;
                 case REPLY:
                     buildReply(surface, args);
                     break;
@@ -118,8 +123,10 @@ public final class AgentSurfaceTools {
             }
 
             // Blocking surfaces always live on the home stage so they can be
-            // answered without opening the conversation.
-            if (surface.blocking) {
+            // answered without opening the conversation. Reports are answers:
+            // they always belong on the home stage too; chat-only replies use
+            // the reply tool instead.
+            if (surface.blocking || PRESENT_REPORT.equals(name)) {
                 surface.scope = AgentSurface.SCOPE_HOME;
             } else if ("thread".equalsIgnoreCase(args.optString("scope", ""))) {
                 surface.scope = AgentSurface.SCOPE_THREAD;
@@ -134,7 +141,7 @@ public final class AgentSurfaceTools {
     }
 
     private static void buildQuestion(AgentSurface surface, JSONObject args) throws Exception {
-        String question = clip(args.optString("question", "").trim(), 500);
+        String question = args.optString("question", "").trim();
         if (question.isEmpty()) throw new IllegalArgumentException("question 不能为空");
         JSONArray options = options(args.optJSONArray("options"));
         boolean allowText = args.optBoolean("allow_text", false);
@@ -143,21 +150,20 @@ public final class AgentSurfaceTools {
         }
         surface.type = AgentSurface.TYPE_QUESTION;
         surface.title = clip(args.optString("title", "Question"), 80);
-        surface.subtitle = clip(args.optString("context", ""), 300);
+        surface.subtitle = args.optString("context", "").trim();
         surface.payload.put("prompt", question);
         surface.payload.put("options", options);
         surface.payload.put("allow_text", allowText);
-        surface.payload.put("recommendation",
-                clip(args.optString("recommendation", ""), 120));
+        surface.payload.put("recommendation", args.optString("recommendation", "").trim());
     }
 
     private static void buildConfirmation(AgentSurface surface, JSONObject args) throws Exception {
-        String action = clip(args.optString("action", "").trim(), 300);
+        String action = args.optString("action", "").trim();
         if (action.isEmpty()) throw new IllegalArgumentException("action 不能为空");
         surface.type = AgentSurface.TYPE_CONFIRMATION;
         surface.title = clip(args.optString("title", "Confirm"), 80);
         surface.payload.put("action", action);
-        surface.payload.put("target", clip(args.optString("target", ""), 240));
+        surface.payload.put("target", args.optString("target", "").trim());
         surface.payload.put("consequences", strings(args.optJSONArray("consequences"), 6));
         surface.payload.put("confirm_label",
                 clip(args.optString("confirm_label", "CONFIRM").toUpperCase(), 24));
@@ -171,7 +177,7 @@ public final class AgentSurfaceTools {
         if (fields.length() == 0) throw new IllegalArgumentException("fields 不能为空");
         surface.type = AgentSurface.TYPE_FORM;
         surface.title = clip(args.optString("title", "Form"), 80);
-        surface.subtitle = clip(args.optString("description", ""), 300);
+        surface.subtitle = args.optString("description", "").trim();
         surface.payload.put("fields", fields);
         surface.payload.put("submit_label",
                 clip(args.optString("submit_label", "SUBMIT").toUpperCase(), 24));
@@ -179,15 +185,77 @@ public final class AgentSurfaceTools {
 
     private static void buildReport(AgentSurface surface, JSONObject args) throws Exception {
         surface.type = AgentSurface.TYPE_REPORT;
-        surface.title = clip(args.optString("title", "Report"), 100);
+        String markdown = args.optString("markdown", "").trim();
+        String title = args.optString("title", "").trim();
+        if (title.isEmpty() && !markdown.isEmpty()) title = reportHeading(markdown);
+        if (title.isEmpty()) title = "Report";
+        surface.title = clip(title, 100);
+        if (!markdown.isEmpty()) {
+            surface.payload.put("markdown", markdown);
+            String plain = ReportMarkdown.plainText(markdown);
+            if (!plain.isEmpty()) {
+                surface.subtitle = RichText.excerpt(plain, 220);
+            }
+        }
         surface.payload.put("summary", clip(args.optString("summary", ""), 400));
         surface.payload.put("bullets", strings(args.optJSONArray("bullets"), 8));
         surface.payload.put("metrics", metrics(args.optJSONArray("metrics")));
         surface.payload.put("sections", sections(args.optJSONArray("sections")));
+        String html = args.optString("html", "").trim();
+        if (!html.isEmpty()) {
+            surface.payload.put("html", html);
+            if (args.has("html_height")) {
+                surface.payload.put("html_height",
+                        clampInt(args.optInt("html_height", 240), 100, 900));
+            }
+        }
+        surface.payload.put("actions", ReportActions.reportButtons(
+                args.optJSONArray("actions")));
+    }
+
+    private static String reportHeading(String markdown) {
+        String[] lines = markdown.split("\n", -1);
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("# ")) {
+                String heading = trimmed.substring(2).trim();
+                if (!heading.isEmpty()) return heading;
+            }
+        }
+        return "";
+    }
+
+    private static void buildHtml(Context activity, AgentSurface surface, JSONObject args)
+            throws Exception {
+        String html = args.optString("html", "").trim();
+        String path = args.optString("path", "").trim();
+        if (html.isEmpty() && !path.isEmpty()) {
+            html = AgentWorkspaceToolbox.readText(activity, path).trim();
+        }
+        if (html.isEmpty()) {
+            throw new IllegalArgumentException("html 或工作区 HTML 文件 path 不能为空");
+        }
+        surface.type = AgentSurface.TYPE_HTML;
+        String title = args.optString("title", "").trim();
+        if (title.isEmpty()) {
+            title = path.isEmpty() ? "HTML" : new java.io.File(path).getName();
+        }
+        surface.title = clip(title, 100);
+        surface.subtitle = clip(args.optString("summary",
+                args.optString("description", "")), 300);
+        surface.payload.put("html", html);
+        if (args.has("height")) {
+            surface.payload.put("height",
+                    clampInt(args.optInt("height", 320), 120, 720));
+        }
+    }
+
+    private static int clampInt(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     private static void buildReply(AgentSurface surface, JSONObject args) throws Exception {
-        String text = clip(args.optString("text", "").trim(), 12000);
+        String text = args.optString("text", "").trim();
         if (text.isEmpty()) throw new IllegalArgumentException("text 不能为空");
         surface.type = AgentSurface.TYPE_REPLY;
         surface.title = clip(args.optString("title", ""), 80);
@@ -237,8 +305,7 @@ public final class AgentSurfaceTools {
         surface.type = AgentSurface.TYPE_COMPARISON;
         surface.title = clip(args.optString("title", "Compare"), 100);
         surface.payload.put("options", options);
-        surface.payload.put("recommendation",
-                clip(args.optString("recommendation", ""), 300));
+        surface.payload.put("recommendation", args.optString("recommendation", "").trim());
     }
 
     private static void buildAlert(AgentSurface surface, JSONObject args) throws Exception {
@@ -246,7 +313,7 @@ public final class AgentSurfaceTools {
         surface.title = clip(args.optString("title", "Attention"), 100);
         surface.payload.put("severity",
                 oneOf(args.optString("severity", "info"), "info", "warning", "error"));
-        surface.payload.put("cause", clip(args.optString("cause", ""), 400));
+        surface.payload.put("cause", args.optString("cause", "").trim());
         surface.payload.put("action_label",
                 clip(args.optString("action_label", "OPEN").toUpperCase(), 24));
     }
@@ -257,7 +324,7 @@ public final class AgentSurfaceTools {
         surface.payload.put("kind",
                 oneOf(args.optString("kind", "text"), "text", "markdown", "code"));
         surface.payload.put("summary", clip(args.optString("summary", ""), 400));
-        surface.payload.put("content", clip(args.optString("content", ""), 12000));
+        surface.payload.put("content", args.optString("content", ""));
     }
 
     private static JSONArray options(JSONArray raw) throws Exception {
@@ -271,7 +338,7 @@ public final class AgentSurfaceTools {
                 option.put("id", source.optString("id", "opt_" + i));
                 option.put("label", clip(source.optString("label",
                         source.optString("title", "Option " + (i + 1))), 120));
-                option.put("description", clip(source.optString("description", ""), 240));
+                option.put("description", source.optString("description", ""));
             } else {
                 String label = clip(String.valueOf(value), 120);
                 option.put("id", "opt_" + i);
@@ -323,12 +390,12 @@ public final class AgentSurfaceTools {
             if (value instanceof JSONObject) {
                 JSONObject source = (JSONObject) value;
                 item.put("id", source.optString("id", "item_" + i));
-                item.put("text", clip(source.optString("text",
-                        source.optString("label", "")), 200));
+                item.put("text", source.optString("text",
+                        source.optString("label", "")));
                 item.put("done", source.optBoolean("done", false));
             } else {
                 item.put("id", "item_" + i);
-                item.put("text", clip(String.valueOf(value), 200));
+                item.put("text", String.valueOf(value));
                 item.put("done", false);
             }
             if (!item.optString("text").isEmpty()) out.put(item);
@@ -367,7 +434,7 @@ public final class AgentSurfaceTools {
             JSONObject item = new JSONObject();
             item.put("time", clip(source.optString("time", ""), 24));
             item.put("title", clip(source.optString("title", ""), 120));
-            item.put("detail", clip(source.optString("detail", ""), 240));
+            item.put("detail", source.optString("detail", ""));
             if (!item.optString("title").isEmpty()) out.put(item);
         }
         return out;
@@ -412,7 +479,7 @@ public final class AgentSurfaceTools {
             if (source == null) continue;
             JSONObject section = new JSONObject();
             section.put("heading", clip(source.optString("heading", ""), 80));
-            section.put("text", clip(source.optString("text", ""), 2000));
+            section.put("text", source.optString("text", ""));
             if (!section.optString("heading").isEmpty()
                     || !section.optString("text").isEmpty()) out.put(section);
         }
@@ -423,8 +490,8 @@ public final class AgentSurfaceTools {
         JSONArray out = new JSONArray();
         if (raw == null) return out;
         for (int i = 0; i < raw.length() && out.length() < limit; i++) {
-            String value = clip(String.valueOf(raw.opt(i)), 400);
-            if (!value.isEmpty()) out.put(value);
+            String value = String.valueOf(raw.opt(i));
+            if (!value.trim().isEmpty()) out.put(value);
         }
         return out;
     }
@@ -490,29 +557,60 @@ public final class AgentSurfaceTools {
                                                     .put("required", p("boolean", "Required")))))
                             .put("submit_label", p("string", "Submit label"))));
             tools.put(tool(PRESENT_REPORT,
-                    "Show a structured report on the home stage. Non-blocking. Use for summaries, analysis, weekly reviews, or results instead of a long chat message.",
-                    new String[]{"title"}, new JSONObject()
-                            .put("title", p("string", "Report title"))
-                            .put("summary", p("string", "One or two sentence summary"))
-                            .put("bullets", aString("Key points"))
-                            .put("metrics", new JSONObject()
+                    "Show a report on the dedicated full-screen report page. The report "
+                            + "body is 100% Markdown in the `markdown` field (no JSON/HTML "
+                            + "structure). Supported Markdown: headings, paragraphs, lists, "
+                            + "task lists, tables, blockquotes, code blocks, rules and links. "
+                            + "The bottom always has fixed Reply and Archive buttons; do NOT "
+                            + "add archive, dismiss, defer/snooze, close or reply buttons. "
+                            + "You may add 0-3 custom buttons above them either as Markdown "
+                            + "action links `[label](cream://action/<function>?params)` inside "
+                            + "`markdown` (preferred) or in `actions`. All buttons are peer-level "
+                            + "and render vertically at the bottom; labels should be short "
+                            + "(2-6 Chinese characters).",
+                    new String[]{"markdown"}, new JSONObject()
+                            .put("title", p("string",
+                                    "Optional short report title; if omitted the first # heading is used"))
+                            .put("markdown", p("string",
+                                    "Report body, 100% Markdown. Put the main title in a # heading. "
+                                            + "Optional custom buttons are Markdown links: "
+                                            + "[文案](cream://action/<function>?key=value&...). "
+                                            + "Functions: open_app(package), open_url(url), copy(text), "
+                                            + "reference, open_calendar(at), open_tasks, open_today, "
+                                            + "todo(text), reminder(title,at), memory(text), want(text). "
+                                            + "Max 3 custom buttons; never include archive/dismiss/defer/reply/none."))
+                            .put("actions", new JSONObject()
                                     .put("type", "array")
-                                    .put("description", "Optional key numbers")
+                                    .put("description", "Optional legacy/structured 0-3 custom buttons; "
+                                            + "same allowed functions as Markdown action links. "
+                                            + "Archive/dismiss/defer/reply are fixed by the report screen.")
                                     .put("items", new JSONObject()
                                             .put("type", "object")
                                             .put("properties", new JSONObject()
-                                                    .put("label", p("string", "Label"))
-                                                    .put("value", p("string", "Value"))
-                                                    .put("delta", p("string", "Change")))))
-                            .put("sections", new JSONObject()
-                                    .put("type", "array")
-                                    .put("description", "Longer sections, shown on the full report page")
-                                    .put("items", new JSONObject()
-                                            .put("type", "object")
-                                            .put("properties", new JSONObject()
-                                                    .put("heading", p("string", "Heading"))
-                                                    .put("text", p("string", "Body")))))
-                            .put("scope", e("Where to show", "home", "thread"))));
+                                                    .put("label", p("string", "Short label, max 16 chars"))
+                                                    .put("function", e("Action",
+                                                            ReportActions.OPEN_APP,
+                                                            ReportActions.OPEN_URL,
+                                                            ReportActions.COPY,
+                                                            ReportActions.REFERENCE,
+                                                            ReportActions.OPEN_CALENDAR,
+                                                            ReportActions.OPEN_TASKS,
+                                                            ReportActions.OPEN_TODAY,
+                                                            ReportActions.TODO,
+                                                            ReportActions.REMINDER,
+                                                            ReportActions.MEMORY,
+                                                            ReportActions.WANT))
+                                                    .put("args", new JSONObject()
+                                                            .put("type", "object")
+                                                            .put("description", "open_app: package; "
+                                                                    + "open_url: url; copy: text; "
+                                                                    + "todo: text; reminder: title, at; "
+                                                                    + "memory: text; want: text")))))
+                            .put("html", p("string",
+                                    "Optional legacy self-contained HTML block inserted below the "
+                                            + "Markdown; prefer present_html for visual pages."))
+                            .put("html_height", p("integer",
+                                    "Optional HTML block height in dp (100-900)"))));
             tools.put(tool(SHOW_CHECKLIST,
                     "Show an interactive checklist. Non-blocking; the user can tick items later. Use for multi-step plans, packing, or routines.",
                     new String[]{"title", "items"}, new JSONObject()
@@ -573,6 +671,21 @@ public final class AgentSurfaceTools {
                             .put("summary", p("string", "Short summary"))
                             .put("kind", e("Content kind", "text", "markdown", "code"))
                             .put("content", p("string", "Full content"))));
+            tools.put(tool(PRESENT_HTML,
+                    "Show a self-contained HTML page/card as the answer instead of a plain "
+                            + "reply or report. Use for custom layouts, styled cards, charts, "
+                            + "dashboards or visual pages. HTML runs in a sandboxed WebView: "
+                            + "inline CSS/SVG/JS and data URLs work; external network, file "
+                            + "and content access are blocked. Respond with HTML inline or "
+                            + "point path to a workspace HTML file. Non-blocking; default home, "
+                            + "set scope=thread for conversation-only.",
+                    new String[]{"title"}, new JSONObject()
+                            .put("title", p("string", "HTML title"))
+                            .put("summary", p("string", "Optional short description"))
+                            .put("html", p("string", "Self-contained HTML document or fragment"))
+                            .put("path", p("string", "Optional workspace file path containing HTML; used when html is empty"))
+                            .put("height", p("integer", "Preview height in dp 120-720, default 320"))
+                            .put("scope", e("Where to show", "home", "thread"))));
             tools.put(tool(UPDATE_SURFACE,
                     "Update an existing non-blocking surface. Use the surface_id returned by the creation tool. Can update percent, status, title, or note.",
                     new String[]{"surface_id"}, new JSONObject()

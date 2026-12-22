@@ -6,8 +6,8 @@
     android:fontFamily="@font/alibaba_puhuiti_bold"
     android:gravity="bottom"
     android:letterSpacing="0.3"
-    android:paddingStart="24dp"
-    android:paddingEnd="24dp"
+    android:paddingStart="12dp"
+    android:paddingEnd="12dp"
     android:paddingBottom="6dp"
     android:textColor="@color/accent"
     android:textSize="12sp" />

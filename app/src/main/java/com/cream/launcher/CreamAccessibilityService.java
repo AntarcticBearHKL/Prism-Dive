@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Path;
 import android.graphics.Rect;
@@ -16,14 +17,19 @@ import android.os.SystemClock;
 import android.view.Display;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import android.view.inputmethod.InputMethodInfo;
+import android.view.inputmethod.InputMethodManager;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -39,9 +45,11 @@ public final class CreamAccessibilityService extends AccessibilityService {
     private static volatile CreamAccessibilityService instance;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Set<String> inputMethodPackages = new HashSet<>();
     private volatile Snapshot lastSnapshot;
     private int snapshotCounter;
     private volatile int eventRevision;
+    private int gesturePassToken;
 
     public static CreamAccessibilityService get() {
         return instance;
@@ -51,7 +59,23 @@ public final class CreamAccessibilityService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                for (InputMethodInfo info : imm.getEnabledInputMethodList()) {
+                    if (info != null && info.getPackageName() != null) {
+                        inputMethodPackages.add(info.getPackageName());
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
         AgentControlOverlay.attach(this);
+        LiveAnnotationOverlay.attach(this);
+        LiveThoughtOverlay.attach(this);
+        AgentLauncherOverlay.attach(this);
+        LiveHudOverlay.attach(this);
+        LiveAgentSession.onAccessibilityConnected();
     }
 
     @Override
@@ -62,6 +86,41 @@ public final class CreamAccessibilityService extends AccessibilityService {
                 || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             eventRevision++;
         }
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            CharSequence pkg = event.getPackageName();
+            if (pkg != null) {
+                String name = pkg.toString();
+                boolean ignore = name.isEmpty() || inputMethodPackages.contains(name);
+                if (!ignore) {
+                    try {
+                        NotificationCenter.getInstance(getApplicationContext())
+                                .noteForegroundPackage(name);
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        AgentLauncherOverlay.onForegroundPackage(name);
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        LiveHudOverlay.onForegroundPackage(name);
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        LiveAgentSession.onForegroundPackageChanged(name);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        } else if (type == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) {
+            CharSequence pkg = event.getPackageName();
+            String name = pkg == null ? "" : pkg.toString();
+            if (!name.isEmpty() && !name.equals(getPackageName())) {
+                try {
+                    LiveAgentSession.onHumanTouch(name);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
         AgentControlOverlay.onAccessibilityEvent(event);
     }
 
@@ -70,8 +129,25 @@ public final class CreamAccessibilityService extends AccessibilityService {
     }
 
     @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        try {
+            LiveHudOverlay.onConfigurationChanged();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
     public boolean onUnbind(android.content.Intent intent) {
         AgentControlOverlay.detach();
+        LiveHudOverlay.detach();
+        LiveAnnotationOverlay.detach();
+        LiveThoughtOverlay.detach();
+        AgentLauncherOverlay.detach();
+        try {
+            LiveAgentSession.onAccessibilityDisconnected(getApplicationContext());
+        } catch (Throwable ignored) {
+        }
         if (instance == this) instance = null;
         return super.onUnbind(intent);
     }
@@ -79,6 +155,10 @@ public final class CreamAccessibilityService extends AccessibilityService {
     @Override
     public void onDestroy() {
         AgentControlOverlay.detach();
+        LiveHudOverlay.detach();
+        LiveAnnotationOverlay.detach();
+        LiveThoughtOverlay.detach();
+        AgentLauncherOverlay.detach();
         if (instance == this) instance = null;
         super.onDestroy();
     }
@@ -130,7 +210,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
         snapshot.width = getResources().getDisplayMetrics().widthPixels;
         snapshot.height = getResources().getDisplayMetrics().heightPixels;
 
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = targetRoot();
         if (root == null) {
             snapshot.hidden = true;
             snapshot.outline = "SCREEN " + snapshot.width + "x" + snapshot.height
@@ -432,6 +512,7 @@ public final class CreamAccessibilityService extends AccessibilityService {
             case "home": return performGlobalAction(GLOBAL_ACTION_HOME);
             case "recents": return performGlobalAction(GLOBAL_ACTION_RECENTS);
             case "notifications": return performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS);
+            case "lock": return performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
             default: return false;
         }
     }
@@ -442,6 +523,127 @@ public final class CreamAccessibilityService extends AccessibilityService {
         int height = getResources().getDisplayMetrics().heightPixels;
         return dispatchTap(clamp(x, 1000) * width / 1000f,
                 clamp(y, 1000) * height / 1000f, 90L);
+    }
+
+    public boolean longPressPoint(int x, int y) {
+        AgentControlOverlay.suppress(3000L);
+        int width = getResources().getDisplayMetrics().widthPixels;
+        int height = getResources().getDisplayMetrics().heightPixels;
+        return dispatchTap(clamp(x, 1000) * width / 1000f,
+                clamp(y, 1000) * height / 1000f, 680L);
+    }
+
+    /** Presses IME enter on an editable element from the current snapshot. */
+    public String pressEnter(String eid) {
+        AgentControlOverlay.suppress(3000L);
+        Node node = node(eid);
+        if (node == null || node.info == null) return "unknown element " + eid;
+        if (!node.editable) return "element is not editable";
+        try {
+            if (!node.info.performAction(
+                    AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId())) {
+                return "Enter was not accepted";
+            }
+            return null;
+        } catch (RuntimeException error) {
+            return "Enter action failed";
+        }
+    }
+
+    /**
+     * Returns the accessibility root of the app the user is actually using.
+     * When PRISM DIVE's own focusable accessibility overlay (the expanded HUD
+     * or input panel) is the active accessibility window, the underlying
+     * TYPE_APPLICATION window is used instead so screen reads, element ids and
+     * foreground-package checks never mistake our HUD for the target app.
+     */
+    private AccessibilityNodeInfo targetRoot() {
+        AccessibilityNodeInfo root = null;
+        try {
+            root = getRootInActiveWindow();
+        } catch (Throwable ignored) {
+        }
+        String self = getPackageName();
+        if (root != null) {
+            CharSequence pkg = null;
+            try {
+                pkg = root.getPackageName();
+            } catch (Throwable ignored) {
+            }
+            if (pkg != null && !self.contentEquals(pkg)) return root;
+            // A real PRISM DIVE activity in front (launcher, quick chat, consent,
+            // provider settings) is the genuine screen and must stay visible to
+            // snapshots. Only the bare accessibility overlay (focusable HUD panel)
+            // needs to look through to the app underneath.
+            if (MainActivity.isShowing() || AgentOverlayActivity.isShowing()
+                    || LiveStartActivity.isShowing() || ProviderSettingsActivity.isShowing()) {
+                return root;
+            }
+        }
+        try {
+            List<AccessibilityWindowInfo> windows = getWindows();
+            if (windows != null) {
+                for (AccessibilityWindowInfo window : windows) {
+                    if (window == null || window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) {
+                        continue;
+                    }
+                    AccessibilityNodeInfo candidate = null;
+                    try {
+                        candidate = window.getRoot();
+                        if (candidate == null) continue;
+                        CharSequence pkg = candidate.getPackageName();
+                        if (pkg != null && !self.contentEquals(pkg)) return candidate;
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return root;
+    }
+
+    /** Presses IME enter on whichever editable field currently has input focus. */
+    public String pressEnterFocused() {
+        AgentControlOverlay.suppress(3000L);
+        try {
+            AccessibilityNodeInfo root = targetRoot();
+            if (root == null) return "no active window";
+            AccessibilityNodeInfo focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            if (focused == null) return "no focused input";
+            try {
+                focused.refresh();
+            } catch (RuntimeException ignored) {
+            }
+            if (!focused.performAction(
+                    AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId())) {
+                return "Enter was not accepted";
+            }
+            return null;
+        } catch (RuntimeException error) {
+            return "Enter action failed";
+        }
+    }
+
+    /** Package of the active target window, read from the live root rather than a cached snapshot. */
+    public String activePackage() {
+        try {
+            AccessibilityNodeInfo root = targetRoot();
+            if (root != null) {
+                CharSequence pkg = root.getPackageName();
+                if (pkg != null) return pkg.toString();
+            }
+        } catch (Throwable ignored) {
+        }
+        Snapshot snapshot = lastSnapshot;
+        return snapshot == null ? "" : snapshot.packageName;
+    }
+
+    /** Rebuilds a snapshot without replacing {@link #getLastSnapshot()} (for passive HUD polling). */
+    public Snapshot peekSnapshot(int maxNodes) {
+        Snapshot saved = lastSnapshot;
+        Snapshot fresh = snapshot(maxNodes);
+        lastSnapshot = saved;
+        return fresh;
     }
 
     public boolean swipePoint(int startX, int startY, int endX, int endY, long durationMs) {
@@ -465,12 +667,9 @@ public final class CreamAccessibilityService extends AccessibilityService {
         path.moveTo(x, y);
         GestureDescription.StrokeDescription stroke =
                 new GestureDescription.StrokeDescription(path, 0, Math.max(50L, durationMs));
-        try {
-            return dispatchGesture(new GestureDescription.Builder().addStroke(stroke).build(),
-                    null, null);
-        } catch (RuntimeException error) {
-            return false;
-        }
+        GestureDescription gesture = new GestureDescription.Builder()
+                .addStroke(stroke).build();
+        return dispatchAgentGesture(gesture, durationMs);
     }
 
     private boolean dispatchSwipe(float startX, float startY, float endX, float endY,
@@ -478,14 +677,60 @@ public final class CreamAccessibilityService extends AccessibilityService {
         Path path = new Path();
         path.moveTo(startX, startY);
         path.lineTo(endX, endY);
+        long duration = Math.max(80L, durationMs);
         GestureDescription.StrokeDescription stroke =
-                new GestureDescription.StrokeDescription(path, 0, Math.max(80L, durationMs));
-        try {
-            return dispatchGesture(new GestureDescription.Builder().addStroke(stroke).build(),
-                    null, null);
-        } catch (RuntimeException error) {
-            return false;
+                new GestureDescription.StrokeDescription(path, 0, duration);
+        GestureDescription gesture = new GestureDescription.Builder()
+                .addStroke(stroke).build();
+        return dispatchAgentGesture(gesture, duration);
+    }
+
+    /**
+     * The full-screen control overlay blocks user touches. A gesture injected
+     * by the accessibility service must temporarily pass through that blocker,
+     * then restore blocking as soon as the gesture ends.
+     */
+    private boolean dispatchAgentGesture(GestureDescription gesture, long durationMs) {
+        if (!AgentControlOverlay.isActive()) {
+            try {
+                return dispatchGesture(gesture, null, null);
+            } catch (RuntimeException error) {
+                return false;
+            }
         }
+        final int token = ++gesturePassToken;
+        AgentControlOverlay.setAgentGesturePassThrough(true);
+        Runnable restore = () -> {
+            if (gesturePassToken == token) {
+                AgentControlOverlay.setAgentGesturePassThrough(false);
+            }
+        };
+        mainHandler.postDelayed(() -> {
+            if (gesturePassToken != token) {
+                restore.run();
+                return;
+            }
+            boolean started;
+            try {
+                started = dispatchGesture(gesture,
+                        new AccessibilityService.GestureResultCallback() {
+                            @Override
+                            public void onCompleted(GestureDescription description) {
+                                restore.run();
+                            }
+
+                            @Override
+                            public void onCancelled(GestureDescription description) {
+                                restore.run();
+                            }
+                        }, mainHandler);
+            } catch (RuntimeException error) {
+                started = false;
+            }
+            if (!started) restore.run();
+        }, 48L);
+        mainHandler.postDelayed(restore, 48L + Math.max(0L, durationMs) + 1500L);
+        return true;
     }
 
     private AccessibilityNodeInfo clickable(AccessibilityNodeInfo node) {

@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -25,6 +26,17 @@ import java.util.concurrent.Executors;
  * replaces the previous one for the app; raw notifications are not touched.
  */
 final class NotificationInsights {
+
+    static final String USELESS_REPORT_ID = "notice:useless";
+    static final String AGGREGATE_USELESS = "useless";
+
+    static boolean isUselessReport(AgentSurface surface) {
+        return surface != null
+                && AgentSurface.TYPE_NOTIFICATION_DIGEST.equals(surface.type)
+                && USELESS_REPORT_ID.equals(surface.id)
+                && surface.payload != null
+                && AGGREGATE_USELESS.equals(surface.payload.optString("aggregate", ""));
+    }
 
     interface Listener {
         void onInsightsChanged();
@@ -62,7 +74,16 @@ final class NotificationInsights {
         String appType = "";
         String summary = "";
         String reply = "";
+        String memory = "";
         String itemId = "";
+        String groupKey = "";
+        String title = "";
+        String priority = "";
+        String headline = "";
+        String actionHint = "";
+        boolean needsAction;
+        final List<String> keyPoints = new ArrayList<>();
+        final List<String> handled = new ArrayList<>();
         long updated;
         final List<Action> actions = new ArrayList<>();
 
@@ -71,9 +92,22 @@ final class NotificationInsights {
             try {
                 json.put("package", packageName);
                 json.put("app", appLabel);
+                json.put("group", groupKey);
+                json.put("title", title);
+                json.put("priority", priority);
+                json.put("headline", headline);
+                json.put("needs_action", needsAction);
+                json.put("action_hint", actionHint);
+                JSONArray points = new JSONArray();
+                for (String point : keyPoints) points.put(point);
+                json.put("key_points", points);
                 json.put("type", appType);
                 json.put("summary", summary);
                 json.put("reply", reply);
+                json.put("memory", memory);
+                JSONArray handledList = new JSONArray();
+                for (String item : handled) handledList.put(item);
+                json.put("handled", handledList);
                 json.put("item", itemId);
                 json.put("updated", updated);
                 JSONArray list = new JSONArray();
@@ -89,9 +123,33 @@ final class NotificationInsights {
             Insight insight = new Insight();
             insight.packageName = json.optString("package", "");
             insight.appLabel = json.optString("app", "");
+            insight.groupKey = json.optString("group", "");
+            insight.title = json.optString("title", "");
+            insight.priority = json.optString("priority", "");
+            insight.headline = json.optString("headline", "");
+            insight.needsAction = json.optBoolean("needs_action", false);
+            insight.actionHint = json.optString("action_hint", "");
+            JSONArray points = json.optJSONArray("key_points");
+            if (points != null) {
+                for (int i = 0; i < points.length() && insight.keyPoints.size() < 5; i++) {
+                    String point = points.optString(i, "").trim();
+                    if (!point.isEmpty()) insight.keyPoints.add(point);
+                }
+            }
+            if (insight.groupKey.isEmpty()) {
+                insight.groupKey = insight.packageName;
+            }
             insight.appType = json.optString("type", "");
             insight.summary = json.optString("summary", "");
             insight.reply = json.optString("reply", "");
+            insight.memory = json.optString("memory", "");
+            JSONArray handledList = json.optJSONArray("handled");
+            if (handledList != null) {
+                for (int i = 0; i < handledList.length() && insight.handled.size() < 8; i++) {
+                    String item = handledList.optString(i, "").trim();
+                    if (!item.isEmpty()) insight.handled.add(item);
+                }
+            }
             insight.itemId = json.optString("item", "");
             insight.updated = json.optLong("updated", 0L);
             JSONArray list = json.optJSONArray("actions");
@@ -103,6 +161,60 @@ final class NotificationInsights {
             }
             return insight.packageName.isEmpty() ? null : insight;
         }
+    }
+
+    static String normalizeTitle(String title) {
+        if (title == null) return "";
+        return title.trim().replaceAll("\\s+", " ");
+    }
+
+    static String groupKey(String packageName, String title) {
+        String pkg = packageName == null ? "" : packageName;
+        return pkg + "\n" + normalizeTitle(title);
+    }
+
+    static String displayTitle(String title) {
+        String clean = normalizeTitle(title);
+        return clean.isEmpty() ? "无标题" : clean;
+    }
+
+    static String reportId(String packageName, String title) {
+        String key = groupKey(packageName, title);
+        return "notice:app:" + (packageName == null ? "" : packageName)
+                + ":" + UUID.nameUUIDFromBytes(key.getBytes(
+                java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    static String priorityOf(Insight insight) {
+        if (insight == null) return "fyi";
+        String value = insight.priority == null ? "" : insight.priority.trim();
+        if ("urgent".equals(value) || "action".equals(value)
+                || "fyi".equals(value) || "noise".equals(value)) {
+            return value;
+        }
+        String summary = insight.summary == null ? "" : insight.summary;
+        if (summary.contains("忽略") || summary.contains("无需")
+                || summary.contains("测试") || summary.contains("推广")
+                || summary.contains("营销") || summary.contains("优惠")
+                || summary.contains("折扣") || summary.contains("广告")
+                || summary.contains("处理中") || summary.contains("无结果")
+                || summary.contains("状态通知") || summary.contains("灵感")) {
+            return "noise";
+        }
+        if (hasReply(insight) || summary.contains("需要") || summary.contains("需确认")
+                || summary.contains("回复") || summary.contains("确认")
+                || summary.contains("截止") || summary.contains("今天")
+                || summary.contains("明天") || summary.contains("见面")) {
+            return "action";
+        }
+        return "fyi";
+    }
+
+    private static boolean hasReply(Insight insight) {
+        for (Action action : insight.actions) {
+            if ("reply".equals(action.kind)) return true;
+        }
+        return false;
     }
 
     private static final String TAG = "CreamInsights";
@@ -139,8 +251,8 @@ final class NotificationInsights {
         listeners.remove(listener);
     }
 
-    synchronized Insight get(String packageName) {
-        return packageName == null ? null : insights.get(packageName);
+    synchronized Insight get(String groupKey) {
+        return groupKey == null ? null : insights.get(groupKey);
     }
 
     synchronized List<Insight> list() {
@@ -149,8 +261,10 @@ final class NotificationInsights {
 
     void put(Insight insight) {
         if (insight == null || insight.packageName.isEmpty()) return;
+        String key = insight.groupKey == null || insight.groupKey.isEmpty()
+                ? insight.packageName : insight.groupKey;
         synchronized (this) {
-            insights.put(insight.packageName, insight);
+            insights.put(key, insight);
         }
         save();
         for (Listener listener : listeners) {
@@ -166,7 +280,11 @@ final class NotificationInsights {
             JSONArray array = new JSONArray(new String(data, 0, read, StandardCharsets.UTF_8));
             for (int i = 0; i < array.length(); i++) {
                 Insight insight = Insight.fromJson(array.optJSONObject(i));
-                if (insight != null) insights.put(insight.packageName, insight);
+                if (insight != null) {
+                    String key = insight.groupKey == null || insight.groupKey.isEmpty()
+                            ? insight.packageName : insight.groupKey;
+                    insights.put(key, insight);
+                }
             }
         } catch (Exception ignored) {
             // First run.

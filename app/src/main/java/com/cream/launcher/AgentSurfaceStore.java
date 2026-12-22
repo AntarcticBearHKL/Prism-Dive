@@ -38,7 +38,9 @@ public final class AgentSurfaceStore {
 
     private static volatile AgentSurfaceStore instance;
 
+    private final Context context;
     private final AtomicFile file;
+    private final ConversationDb db;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final LinkedHashMap<String, AgentSurface> surfaces = new LinkedHashMap<>();
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
@@ -55,7 +57,9 @@ public final class AgentSurfaceStore {
     }
 
     private AgentSurfaceStore(Context context) {
-        file = new AtomicFile(new File(context.getFilesDir(), FILE_NAME));
+        this.context = context.getApplicationContext();
+        file = new AtomicFile(new File(this.context.getFilesDir(), FILE_NAME));
+        db = ConversationDb.get(this.context);
         load();
     }
 
@@ -169,6 +173,40 @@ public final class AgentSurfaceStore {
         notifyChanged();
     }
 
+    /** Archives one or more report/reply surfaces (they stay in the archive page). */
+    public synchronized void archiveAll(List<AgentSurface> targets) {
+        if (targets == null || targets.isEmpty()) return;
+        boolean changed = false;
+        for (AgentSurface target : targets) {
+            if (target == null || target.id == null) continue;
+            AgentSurface current = surfaces.get(target.id);
+            if (current == null) continue;
+            if (AgentSurface.STATUS_ARCHIVED.equals(current.status)) continue;
+            current.markArchived();
+            changed = true;
+        }
+        if (changed) {
+            save();
+            notifyChanged();
+        }
+    }
+
+    /** Restores a surface's previous status (used by the home undo action). */
+    public synchronized void restoreStatus(String id, String status, long updatedAt) {
+        if (id == null) return;
+        AgentSurface surface = surfaces.get(id);
+        if (surface == null) return;
+        surface.status = status == null || status.isEmpty()
+                ? AgentSurface.STATUS_ACTIVE : status;
+        surface.updatedAt = updatedAt;
+        try {
+            surface.state.remove("archived_at");
+        } catch (Exception ignored) {
+        }
+        save();
+        notifyChanged();
+    }
+
     public synchronized void supersede(AgentSurface surface, String note) {
         if (surface == null) return;
         surface.markSuperseded(note);
@@ -224,43 +262,151 @@ public final class AgentSurfaceStore {
     }
 
     private void load() {
-        if (!file.getBaseFile().exists()) return;
-        FileInputStream input = null;
-        try {
-            input = file.openRead();
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int read;
-            while ((read = input.read(buffer)) != -1) {
-                output.write(buffer, 0, read);
+        JSONArray saved = db.loadSurfaces();
+        boolean legacyLoaded = false;
+        if (saved.length() == 0 && file.getBaseFile().exists()) {
+            // One-time migration of the legacy JSON surface file into SQLite.
+            FileInputStream input = null;
+            try {
+                input = file.openRead();
+                ByteArrayOutputStream output = new ByteArrayOutputStream();
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, read);
+                }
+                saved = new JSONArray(output.toString(StandardCharsets.UTF_8.name()));
+                legacyLoaded = saved.length() > 0;
+            } catch (Exception error) {
+                Log.w(TAG, "Unable to read legacy surfaces", error);
+                saved = new JSONArray();
+            } finally {
+                if (input != null) {
+                    try {
+                        input.close();
+                    } catch (Exception ignored) {
+                    }
+                }
             }
-            JSONArray saved = new JSONArray(output.toString(StandardCharsets.UTF_8.name()));
+        }
+        boolean changed = false;
+        try {
             for (int i = 0; i < saved.length(); i++) {
                 AgentSurface surface = AgentSurface.fromJson(saved.optJSONObject(i));
-                if (surface != null) surfaces.put(surface.id, surface);
+                if (surface != null) {
+                    // Older reports could be created with scope=thread. Reports
+                    // are answers and belong on the home stage; migrate them so
+                    // they are not stranded in a conversation.
+                    if (AgentSurface.TYPE_REPORT.equals(surface.type)
+                            && AgentSurface.SCOPE_THREAD.equals(surface.scope)
+                            && AgentSurface.STATUS_ACTIVE.equals(surface.status)) {
+                        surface.scope = AgentSurface.SCOPE_HOME;
+                        changed = true;
+                    }
+                    surfaces.put(surface.id, surface);
+                }
+            }
+            if (changed || legacyLoaded) save();
+            if (legacyLoaded && surfaces.size() > 0) {
+                file.getBaseFile().delete();
+            }
+            if (surfaces.isEmpty() && saved.length() == 0) {
+                // Self-heal: rebuild tool-created surfaces from the conversation
+                // database (each surface carries its original id + tool call id).
+                if (rebuildFromConversations()) save();
             }
         } catch (Exception error) {
             Log.w(TAG, "Unable to load surfaces", error);
-        } finally {
-            if (input != null) {
-                try {
-                    input.close();
-                } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * Rebuilds surfaces from recorded conversation tool calls. This keeps the
+     * home stage derivable from the database alone: tool call -> surface.
+     */
+    private boolean rebuildFromConversations() {
+        JSONArray calls = db.chatToolCalls();
+        if (calls.length() == 0) return false;
+        boolean added = false;
+        for (int i = 0; i < calls.length(); i++) {
+            JSONObject call = calls.optJSONObject(i);
+            if (call == null) continue;
+            String name = call.optString("name", "");
+            if (!AgentSurfaceTools.isSurfaceTool(name)) continue;
+            String callId = call.optString("id", "");
+            String conversationId = call.optString("conversation_id", "");
+            String arguments = call.optString("arguments", "{}");
+            String resultText = call.optString("result", "");
+            long createdAt = call.optLong("created_at", System.currentTimeMillis());
+            JSONObject args = parseObject(arguments);
+            JSONObject result = parseObject(resultText);
+            if (AgentSurfaceTools.DISMISS_SURFACE.equals(name)) {
+                String surfaceId = result.optString("surface_id", args.optString("surface_id", ""));
+                AgentSurface existing = surfaces.get(surfaceId);
+                if (existing != null) {
+                    existing.markDismissed(args.optString("reason", "agent"));
+                    added = true;
                 }
+                continue;
             }
+            if (AgentSurfaceTools.UPDATE_SURFACE.equals(name)) {
+                String surfaceId = result.optString("surface_id", args.optString("surface_id", ""));
+                AgentSurface existing = surfaces.get(surfaceId);
+                if (existing != null) {
+                    if (args.has("title")) existing.title = args.optString("title", existing.title);
+                    if (args.has("note")) existing.subtitle = args.optString("note", existing.subtitle);
+                    if (args.has("percent")) {
+                        try {
+                            existing.payload.put("percent", args.optInt("percent", 0));
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    existing.updatedAt = Math.max(existing.updatedAt, createdAt);
+                    added = true;
+                }
+                continue;
+            }
+            String surfaceId = result.optString("surface_id", "");
+            if (surfaceId.isEmpty()) continue;
+            AgentSurfaceTools.BuildResult built = AgentSurfaceTools.create(
+                    context, name, args, conversationId, callId);
+            if (built.surface == null) continue;
+            AgentSurface surface = built.surface;
+            surface.id = surfaceId;
+            surface.conversationId = conversationId;
+            surface.callId = callId;
+            surface.createdAt = createdAt;
+            surface.updatedAt = createdAt;
+            if (surface.blocking && "done".equals(call.optString("status", ""))) {
+                surface.status = AgentSurface.STATUS_ANSWERED;
+            }
+            AgentSurface previous = surfaces.get(surface.id);
+            if (previous != null && previous.isWaiting() && !surface.isWaiting()) {
+                // Keep the resolved status recovered earlier.
+                surface.status = previous.status;
+                surface.state = previous.state;
+            }
+            surfaces.put(surface.id, surface);
+            added = true;
+        }
+        return added;
+    }
+
+    private static JSONObject parseObject(String text) {
+        if (text == null || text.trim().isEmpty()) return new JSONObject();
+        try {
+            return new JSONObject(text);
+        } catch (Exception ignored) {
+            return new JSONObject();
         }
     }
 
     private void save() {
         JSONArray array = new JSONArray();
         for (AgentSurface surface : surfaces.values()) array.put(surface.toJson());
-        FileOutputStream output = null;
         try {
-            output = file.startWrite();
-            output.write(array.toString().getBytes(StandardCharsets.UTF_8));
-            file.finishWrite(output);
+            db.saveSurfaces(array);
         } catch (Exception error) {
-            if (output != null) file.failWrite(output);
             Log.w(TAG, "Unable to save surfaces", error);
         }
     }

@@ -47,6 +47,8 @@ public final class AgentNotificationListener extends NotificationListenerService
         StatusBarNotification[] active = getActiveNotifications();
         if (active != null) {
             for (StatusBarNotification notification : active) {
+                if (notification == null) continue;
+                if (getPackageName().equals(notification.getPackageName())) continue;
                 ACTIVE.put(notification.getKey(), notification);
                 if (isDisplayable(notification)) {
                     // Move anything already in the shade onto the home report
@@ -73,6 +75,7 @@ public final class AgentNotificationListener extends NotificationListenerService
     @Override
     public void onNotificationPosted(StatusBarNotification notification) {
         if (notification == null) return;
+        if (getPackageName().equals(notification.getPackageName())) return;
         logEvent("posted", notification, -1);
         ACTIVE.put(notification.getKey(), notification);
         if (isDisplayable(notification)) {

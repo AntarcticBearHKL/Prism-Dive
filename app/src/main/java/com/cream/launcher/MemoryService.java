@@ -122,6 +122,31 @@ final class MemoryService {
         return true;
     }
 
+    /**
+     * Adds a memory only when the same fact is not already active. Exact
+     * duplicates and shorter fragments already contained in an active memory
+     * are skipped so notification re-analysis does not flood RagMem.
+     */
+    AddResult addIfNew(String content, String type, String scope, String source,
+                       String threadId) {
+        String clean = content == null ? "" : content.trim();
+        if (clean.isEmpty()) return null;
+        String normalized = normalizeMemoryText(clean);
+        if (normalized.isEmpty()) return null;
+        for (MemoryStore.Memory existing : store.active()) {
+            String other = normalizeMemoryText(existing.content);
+            if (other.equals(normalized)) return null;
+            if (normalized.length() >= 8 && other.contains(normalized)) return null;
+        }
+        return add(clean, type, scope, source, threadId);
+    }
+
+    private static String normalizeMemoryText(String value) {
+        if (value == null) return "";
+        return value.toLowerCase(Locale.ROOT)
+                .replaceAll("[\\s\\p{Punct}，。；：、？！“”‘’（）【】《》·—…]+", "");
+    }
+
     AddResult add(String content, String type, String scope, String source,
                   String threadId) {
         long started = System.currentTimeMillis();

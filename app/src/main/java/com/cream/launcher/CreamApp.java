@@ -7,6 +7,7 @@ public final class CreamApp extends Application {
     public void onCreate() {
         super.onCreate();
         Fonts.init(this);
-        SystemScreenshotWatcher.start(this);
+        ProviderStore.init(this);
+        PhotoLibrary.get(this).start();
     }
 }

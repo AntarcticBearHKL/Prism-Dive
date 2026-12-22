@@ -21,9 +21,7 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
@@ -51,6 +49,20 @@ public final class WeatherClient {
         }
     }
 
+    public static final class Day {
+        public final String date;
+        public final String temperature;
+        public final String condition;
+        public final int code;
+
+        public Day(String date, String temperature, String condition, int code) {
+            this.date = date;
+            this.temperature = temperature;
+            this.condition = condition;
+            this.code = code;
+        }
+    }
+
     public static final class Weather {
         public final String temperature;
         public final String condition;
@@ -58,15 +70,17 @@ public final class WeatherClient {
         public final int code;
         public final long fetchedAt;
         public final List<Hour> hours;
+        public final List<Day> days;
 
         Weather(String temperature, String condition, String location, int code,
-                long fetchedAt, List<Hour> hours) {
+                long fetchedAt, List<Hour> hours, List<Day> days) {
             this.temperature = temperature;
             this.condition = condition;
             this.location = location == null ? "" : location;
             this.code = code;
             this.fetchedAt = fetchedAt;
             this.hours = hours;
+            this.days = days;
         }
     }
 
@@ -188,7 +202,9 @@ public final class WeatherClient {
                 + "?latitude=" + String.format(Locale.US, "%.4f", latitude)
                 + "&longitude=" + String.format(Locale.US, "%.4f", longitude)
                 + "&current=temperature_2m,weather_code"
-                + "&hourly=temperature_2m,weather_code&forecast_days=2&timezone=auto";
+                + "&hourly=temperature_2m,weather_code"
+                + "&daily=weather_code,temperature_2m_max,temperature_2m_min"
+                + "&past_days=14&forecast_days=16&timezone=auto";
         JSONObject root = getJson(url);
         JSONObject current = root == null ? null : root.optJSONObject("current");
         if (current == null) return null;
@@ -201,7 +217,28 @@ public final class WeatherClient {
                 name,
                 code,
                 System.currentTimeMillis(),
-                parseHours(root, current.optString("time", "")));
+                parseHours(root, current.optString("time", "")),
+                parseDays(root));
+    }
+
+    private static List<Day> parseDays(JSONObject root) {
+        List<Day> days = new ArrayList<>();
+        JSONObject daily = root.optJSONObject("daily");
+        if (daily == null) return days;
+        JSONArray times = daily.optJSONArray("time");
+        JSONArray highs = daily.optJSONArray("temperature_2m_max");
+        JSONArray codes = daily.optJSONArray("weather_code");
+        if (times == null || highs == null || codes == null) return days;
+        for (int i = 0; i < times.length(); i++) {
+            String date = times.optString(i, "");
+            if (date.length() < 10) continue;
+            double high = highs.optDouble(i, Double.NaN);
+            if (Double.isNaN(high)) continue;
+            int code = codes.optInt(i, -1);
+            days.add(new Day(date.substring(0, 10), Math.round(high) + "°C",
+                    conditionFor(code), code));
+        }
+        return days;
     }
 
     private static String label(String... candidates) {
@@ -277,7 +314,7 @@ public final class WeatherClient {
             connection.setConnectTimeout(8000);
             connection.setReadTimeout(8000);
             connection.setRequestProperty("Accept", "application/json, text/plain, */*");
-            connection.setRequestProperty("User-Agent", "CreamLauncher/1.0");
+            connection.setRequestProperty("User-Agent", "PrismDive/1.0");
 
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300) return null;

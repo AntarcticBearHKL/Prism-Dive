@@ -48,6 +48,7 @@ dependencies {
     implementation 'io.noties.markwon:inline-parser:4.6.2'
     implementation 'io.noties.markwon:simple-ext:4.6.2'
     implementation 'ru.noties:jlatexmath-android:0.2.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation files('libs/glyph-matrix-sdk-2.0.aar')
 }
 

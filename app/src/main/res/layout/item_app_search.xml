@@ -4,8 +4,8 @@
     android:layout_height="64dp"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingStart="24dp"
-    android:paddingEnd="24dp">
+    android:paddingStart="12dp"
+    android:paddingEnd="12dp">
 
     <EditText
         android:id="@+id/search_input"

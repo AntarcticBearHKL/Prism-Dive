@@ -9,7 +9,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 
-/** Agent tools for the four local mini apps. */
+/** Agent tools for the local mini apps. */
 public final class AgentLifeToolbox {
 
     private AgentLifeToolbox() {
@@ -32,6 +32,8 @@ public final class AgentLifeToolbox {
                 return diary(store, args);
             case "ledger":
                 return ledger(activity, args);
+            case "local_contacts":
+                return contacts(store, args);
             default:
                 return AgentToolbox.err("未知本地工具: " + name);
         }
@@ -174,6 +176,80 @@ public final class AgentLifeToolbox {
                 return AgentToolbox.ok("最近有 " + entries.size() + " 篇日记",
                         AgentToolbox.safeJson("count", entries.size(), "items", items));
             }
+        }
+    }
+
+    private static AgentToolbox.Result contacts(MiniAppStore store, JSONObject args) {
+        String action = AgentToolbox.str(args, "action", "list");
+        if ("add".equals(action)) {
+            String name = AgentToolbox.str(args, "name", "").trim();
+            String phone = AgentToolbox.str(args, "phone", "").trim();
+            if (name.isEmpty() && phone.isEmpty()) {
+                return AgentToolbox.err("姓名或电话至少填一个");
+            }
+            MiniAppStore.Contact contact = store.addContact(name, phone,
+                    AgentToolbox.str(args, "email", ""),
+                    AgentToolbox.str(args, "company", ""),
+                    AgentToolbox.str(args, "note", ""));
+            if (contact == null) return AgentToolbox.err("无法保存联系人");
+            return AgentToolbox.ok("已添加联系人：" + contact.name
+                            + (contact.phone.isEmpty() ? "" : " · " + contact.phone),
+                    AgentToolbox.safeJson("item", json(contact)));
+        }
+        if ("update".equals(action)) {
+            String id = AgentToolbox.str(args, "id", "").trim();
+            if (id.isEmpty()) return AgentToolbox.err("缺少联系人 id");
+            MiniAppStore.Contact contact = store.updateContact(id,
+                    args.has("name") ? AgentToolbox.str(args, "name", "") : null,
+                    args.has("phone") ? AgentToolbox.str(args, "phone", "") : null,
+                    args.has("email") ? AgentToolbox.str(args, "email", "") : null,
+                    args.has("company") ? AgentToolbox.str(args, "company", "") : null,
+                    args.has("note") ? AgentToolbox.str(args, "note", "") : null);
+            if (contact == null) return AgentToolbox.err("没有找到该联系人，或姓名和电话都为空");
+            return AgentToolbox.ok("已更新联系人：" + contact.name,
+                    AgentToolbox.safeJson("item", json(contact)));
+        }
+        if ("remove".equals(action)) {
+            String id = AgentToolbox.str(args, "id", "").trim();
+            if (!store.removeContact(id)) return AgentToolbox.err("没有找到该联系人");
+            return AgentToolbox.ok("已删除联系人", AgentToolbox.safeJson("removed", true));
+        }
+
+        int limit = contactLimit(args);
+        String query = AgentToolbox.str(args, "query", "").trim();
+        List<MiniAppStore.Contact> all = store.contacts();
+        List<MiniAppStore.Contact> matches = store.searchContacts(query, limit);
+        String summary;
+        if ("search".equals(action)) {
+            if (query.isEmpty()) return AgentToolbox.err("请提供 query 搜索关键词");
+            summary = "找到 " + matches.size() + " 位联系人";
+        } else if (query.isEmpty()) {
+            summary = "当前有 " + all.size() + " 位联系人";
+        } else {
+            summary = "匹配 " + matches.size() + " 位联系人（共 " + all.size() + " 位）";
+        }
+        JSONArray items = new JSONArray();
+        for (MiniAppStore.Contact contact : matches) items.put(json(contact));
+        return AgentToolbox.ok(summary,
+                AgentToolbox.safeJson("count", matches.size(), "items", items));
+    }
+
+    private static int contactLimit(JSONObject args) {
+        try {
+            int value = Integer.parseInt(AgentToolbox.str(args, "limit", "50"));
+            return Math.max(1, Math.min(200, value));
+        } catch (NumberFormatException error) {
+            return 50;
+        }
+    }
+
+    private static JSONObject json(MiniAppStore.Contact contact) {
+        try {
+            return new JSONObject().put("id", contact.id).put("name", contact.name)
+                    .put("phone", contact.phone).put("email", contact.email)
+                    .put("company", contact.company).put("note", contact.note);
+        } catch (Exception error) {
+            return new JSONObject();
         }
     }
 

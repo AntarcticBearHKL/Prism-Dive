@@ -13,15 +13,40 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 
-/** Local data for the four small tools: to-do, calendar, diary and money. */
+/** Local data for the small tools: to-do, calendar, diary, money and contacts. */
 public final class MiniAppStore {
+
+    public interface Listener {
+        void onMiniAppsChanged();
+    }
+
+    private static final CopyOnWriteArrayList<Listener> LISTENERS = new CopyOnWriteArrayList<>();
+
+    public static void addListener(Listener listener) {
+        if (listener != null && !LISTENERS.contains(listener)) LISTENERS.add(listener);
+    }
+
+    public static void removeListener(Listener listener) {
+        if (listener != null) LISTENERS.remove(listener);
+    }
+
+    private static void notifyListeners() {
+        for (Listener listener : LISTENERS) {
+            try {
+                listener.onMiniAppsChanged();
+            } catch (Exception ignored) {
+            }
+        }
+    }
 
     private static final String PREFS = "mini_apps";
     private static final String KEY_TODO = "todos";
     private static final String KEY_CALENDAR = "calendar";
     private static final String KEY_DIARY = "diary";
     private static final String KEY_LEDGER = "ledger";
+    private static final String KEY_CONTACTS = "contacts";
     private static final Object LOCK = new Object();
 
     private final SharedPreferences preferences;
@@ -175,6 +200,41 @@ public final class MiniAppStore {
         }
     }
 
+    public static final class Contact {
+        public final String id;
+        public String name;
+        public String phone;
+        public String email;
+        public String company;
+        public String note;
+        public final long created;
+        public long updated;
+
+        Contact(String id, String name, String phone, String email,
+                String company, String note, long created, long updated) {
+            this.id = id;
+            this.name = name == null ? "" : name;
+            this.phone = phone == null ? "" : phone;
+            this.email = email == null ? "" : email;
+            this.company = company == null ? "" : company;
+            this.note = note == null ? "" : note;
+            this.created = created;
+            this.updated = updated;
+        }
+
+        JSONObject toJson() {
+            JSONObject object = new JSONObject();
+            try {
+                object.put("id", id).put("name", name).put("phone", phone)
+                        .put("email", email).put("company", company)
+                        .put("note", note).put("created", created)
+                        .put("updated", updated);
+            } catch (Exception ignored) {
+            }
+            return object;
+        }
+    }
+
     public List<Todo> todos() {
         synchronized (LOCK) {
             List<Todo> items = new ArrayList<>();
@@ -200,6 +260,7 @@ public final class MiniAppStore {
             JSONArray array = load(KEY_TODO);
             array.put(todo.toJson());
             save(KEY_TODO, array);
+            notifyListeners();
             return todo;
         }
     }
@@ -216,6 +277,7 @@ public final class MiniAppStore {
                 } catch (Exception ignored) {
                 }
                 save(KEY_TODO, array);
+                notifyListeners();
                 return new Todo(object.optString("id"), object.optString("text"),
                         done, object.optLong("created"));
             }
@@ -231,6 +293,7 @@ public final class MiniAppStore {
                 if (object != null && id.equals(object.optString("id"))) {
                     array.remove(i);
                     save(KEY_TODO, array);
+                    notifyListeners();
                     return true;
                 }
             }
@@ -346,6 +409,7 @@ public final class MiniAppStore {
             JSONArray array = load(KEY_CALENDAR);
             array.put(event.toJson());
             save(KEY_CALENDAR, array);
+            notifyListeners();
             return event;
         }
     }
@@ -358,6 +422,7 @@ public final class MiniAppStore {
                 if (object != null && id.equals(object.optString("id"))) {
                     array.remove(i);
                     save(KEY_CALENDAR, array);
+                    notifyListeners();
                     return true;
                 }
             }
@@ -478,6 +543,109 @@ public final class MiniAppStore {
                 if (object != null && id.equals(object.optString("id"))) {
                     array.remove(i);
                     save(KEY_LEDGER, array);
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    public List<Contact> contacts() {
+        synchronized (LOCK) {
+            List<Contact> items = new ArrayList<>();
+            JSONArray array = load(KEY_CONTACTS);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject object = array.optJSONObject(i);
+                if (object == null) continue;
+                items.add(new Contact(object.optString("id"),
+                        object.optString("name"), object.optString("phone"),
+                        object.optString("email"), object.optString("company"),
+                        object.optString("note"), object.optLong("created"),
+                        object.optLong("updated")));
+            }
+            items.sort((a, b) -> {
+                int byName = a.name.compareToIgnoreCase(b.name);
+                if (byName != 0) return byName;
+                return a.phone.compareTo(b.phone);
+            });
+            return items;
+        }
+    }
+
+    public List<Contact> searchContacts(String query, int limit) {
+        int max = limit <= 0 ? 20 : Math.min(limit, 200);
+        String needle = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        List<Contact> out = new ArrayList<>();
+        for (Contact contact : contacts()) {
+            if (out.size() >= max) break;
+            if (needle.isEmpty()) {
+                out.add(contact);
+                continue;
+            }
+            String haystack = (contact.name + " " + contact.phone + " "
+                    + contact.email + " " + contact.company + " "
+                    + contact.note).toLowerCase(Locale.ROOT);
+            if (haystack.contains(needle)) out.add(contact);
+        }
+        return out;
+    }
+
+    public Contact addContact(String name, String phone, String email,
+                              String company, String note) {
+        synchronized (LOCK) {
+            String cleanName = name == null ? "" : name.trim();
+            String cleanPhone = phone == null ? "" : phone.trim();
+            if (cleanName.isEmpty() && cleanPhone.isEmpty()) return null;
+            if (cleanName.isEmpty()) cleanName = cleanPhone;
+            long now = System.currentTimeMillis();
+            Contact contact = new Contact(UUID.randomUUID().toString(), cleanName,
+                    cleanPhone, email == null ? "" : email.trim(),
+                    company == null ? "" : company.trim(),
+                    note == null ? "" : note.trim(), now, now);
+            JSONArray array = load(KEY_CONTACTS);
+            array.put(contact.toJson());
+            save(KEY_CONTACTS, array);
+            return contact;
+        }
+    }
+
+    /** Null keeps the existing value; use an empty string to clear one. */
+    public Contact updateContact(String id, String name, String phone, String email,
+                                 String company, String note) {
+        synchronized (LOCK) {
+            JSONArray array = load(KEY_CONTACTS);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject object = array.optJSONObject(i);
+                if (object == null || !id.equals(object.optString("id"))) continue;
+                String nextName = name == null ? object.optString("name") : name.trim();
+                String nextPhone = phone == null ? object.optString("phone") : phone.trim();
+                if (nextName.isEmpty() && nextPhone.isEmpty()) return null;
+                if (nextName.isEmpty()) nextName = nextPhone;
+                Contact updated = new Contact(id, nextName, nextPhone,
+                        email == null ? object.optString("email") : email.trim(),
+                        company == null ? object.optString("company") : company.trim(),
+                        note == null ? object.optString("note") : note.trim(),
+                        object.optLong("created"),
+                        System.currentTimeMillis());
+                JSONArray next = new JSONArray();
+                for (int j = 0; j < array.length(); j++) {
+                    next.put(j == i ? updated.toJson() : array.opt(j));
+                }
+                save(KEY_CONTACTS, next);
+                return updated;
+            }
+            return null;
+        }
+    }
+
+    public boolean removeContact(String id) {
+        synchronized (LOCK) {
+            JSONArray array = load(KEY_CONTACTS);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject object = array.optJSONObject(i);
+                if (object != null && id.equals(object.optString("id"))) {
+                    array.remove(i);
+                    save(KEY_CONTACTS, array);
                     return true;
                 }
             }

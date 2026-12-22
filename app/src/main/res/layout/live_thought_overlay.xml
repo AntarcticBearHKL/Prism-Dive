@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/live_thought_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/live_thought_bg"
+    android:elevation="12dp"
+    android:orientation="vertical"
+    android:paddingStart="13dp"
+    android:paddingTop="9dp"
+    android:paddingEnd="13dp"
+    android:paddingBottom="11dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <View
+            android:layout_width="6dp"
+            android:layout_height="6dp"
+            android:background="@drawable/agent_control_dot"
+            android:importantForAccessibility="no" />
+
+        <TextView
+            android:id="@+id/live_thought_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:fontFamily="@font/alibaba_puhuiti_bold"
+            android:letterSpacing="0.08"
+            android:singleLine="true"
+            android:text="棱跃 · 思考"
+            android:textColor="@color/accent"
+            android:textSize="10sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/live_thought_text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:ellipsize="end"
+        android:fontFamily="@font/alibaba_puhuiti"
+        android:lineSpacingExtra="2dp"
+        android:maxLines="4"
+        android:textColor="@color/ink"
+        android:textSize="13sp" />
+</LinearLayout>
